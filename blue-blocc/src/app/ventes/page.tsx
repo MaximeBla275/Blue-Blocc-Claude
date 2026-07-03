@@ -87,10 +87,10 @@ export default function VentesPage() {
     const qty = Number(quantite)
     if (qty <= 0) { setError('Quantité invalide'); return }
     if (selectedItem?.requireStock !== false && (!stockDispo || stockDispo.prixAchatUnitaire <= 0)) { setError("Aucun stock disponible. Recharge d'abord l'entrepôt."); return }
-    if (stockDispo.quantite < qty) { setError(`Stock insuffisant : ${formatKg(stockDispo.quantite)} disponibles`); return }
+    if (selectedItem?.requireStock !== false && stockDispo && stockDispo.quantite < qty) { setError(`Stock insuffisant : ${formatKg(stockDispo.quantite)} disponibles`); return }
 
-    const item = items.find(i => i.id === selectedItemId)
-    const prixAchat = stockDispo.prixAchatUnitaire
+    const item = selectedItem
+    const prixAchat = stockDispo?.prixAchatUnitaire ?? 0
     const coutAchat = qty * prixAchat
     setSubmitting(true)
 
