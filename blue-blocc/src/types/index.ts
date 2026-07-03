@@ -47,6 +47,7 @@ export interface Item {
   prixVenteMoyen: number
   unite: string
   requireStock: boolean
+  occupePlace: boolean
   createdAt: string
 }
 
