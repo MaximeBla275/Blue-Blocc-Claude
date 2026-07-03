@@ -349,6 +349,7 @@ function TabCompta({ entrepots, items, ventes, semaine, params, load }: any) {
   const [newItemUnite, setNewItemUnite] = useState('kg')
   const [newItemRequireStock, setNewItemRequireStock] = useState(true)
   const [newItemOccupePlace, setNewItemOccupePlace] = useState(true)
+  const [newItemCompteQuota, setNewItemCompteQuota] = useState(true)
   const [newItemPrixVente, setNewItemPrixVente] = useState('')
   const [editItemPrixVente, setEditItemPrixVente] = useState('')
   const [rendements, setRendements] = useState<import('@/types').RendementItem[]>([])
@@ -420,8 +421,12 @@ function TabCompta({ entrepots, items, ventes, semaine, params, load }: any) {
                   <input type="checkbox" checked={newItemOccupePlace} onChange={e => setNewItemOccupePlace(e.target.checked)} />
                   Occupe de la place (capacité)
                 </label>
+                <label className="flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--blocc-muted)' }}>
+                  <input type="checkbox" checked={newItemCompteQuota} onChange={e => setNewItemCompteQuota(e.target.checked)} />
+                  Compte dans le quota (kg)
+                </label>
               </div>
-              <button className="btn-primary py-2" onClick={async () => { if (!newItemNom || !newItemPrix) return; const newId = await createItem(newItemNom.trim(), Number(newItemPrix), newItemUnite, newItemRequireStock, newItemOccupePlace); void newId; setNewItemNom(''); setNewItemPrix(''); setNewItemUnite('kg'); setNewItemPrixVente(''); setNewItemRequireStock(true); setNewItemOccupePlace(true); setShowNewItem(false); load() }}><Check size={15} /></button>
+              <button className="btn-primary py-2" onClick={async () => { if (!newItemNom || !newItemPrix) return; const newId = await createItem(newItemNom.trim(), Number(newItemPrix), newItemUnite, newItemRequireStock, newItemOccupePlace, newItemCompteQuota); void newId; setNewItemNom(''); setNewItemPrix(''); setNewItemUnite('kg'); setNewItemPrixVente(''); setNewItemRequireStock(true); setNewItemOccupePlace(true); setNewItemCompteQuota(true); setShowNewItem(false); load() }}><Check size={15} /></button>
               <button className="btn-ghost py-2" onClick={() => setShowNewItem(false)}><X size={15} /></button>
             </div>
           </div>
@@ -451,6 +456,12 @@ function TabCompta({ entrepots, items, ventes, semaine, params, load }: any) {
                       onClick={async () => { await updateItem(item.id, { occupePlace: !item.occupePlace }); load() }}
                       title="Cliquer pour changer">
                       {item.occupePlace ? '📏 Occupe place' : '🔓 Hors capacité'}
+                    </span>
+                    <span className="text-xs px-2 py-0.5 rounded-full ml-1 cursor-pointer" 
+                      style={{ background: item.compteQuota ? 'rgba(251,191,36,0.12)' : 'rgba(107,130,168,0.12)', color: item.compteQuota ? '#fbbf24' : '#6b82a8' }}
+                      onClick={async () => { await updateItem(item.id, { compteQuota: !item.compteQuota }); load() }}
+                      title="Cliquer pour changer">
+                      {item.compteQuota ? '🎯 Compte quota' : '💰 Hors quota'}
                     </span></div>
                   <div className="flex gap-2">
                     <button className="p-1.5 rounded" style={{ color: 'var(--blocc-muted)', background: 'rgba(255,255,255,0.05)' }} onClick={() => { setEditItemId(item.id); setEditItemNom(item.nom); setEditItemPrix(String(item.prixAchat)); setEditItemUnite(item.unite) }}><Pencil size={13} /></button>
