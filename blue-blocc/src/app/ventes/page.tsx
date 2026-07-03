@@ -53,8 +53,13 @@ export default function VentesPage() {
     setSelectedItemId(itemId)
     setCashManual(false)
     if (itemId) {
-      const dispo = await getStockDisponible(itemId)
-      setStockDispo(dispo)
+      const item = items.find(i => i.id === itemId)
+      if (item?.requireStock !== false) {
+        const dispo = await getStockDisponible(itemId)
+        setStockDispo(dispo)
+      } else {
+        setStockDispo(null) // pas de stock requis
+      }
       // Pre-fill cashSale if quantity already entered
       if (quantite) {
         const item = items.find(i => i.id === itemId)
@@ -92,9 +97,9 @@ export default function VentesPage() {
     if (formType === 'normale') {
       const cash = Number(cashSale)
       if (cash <= 0) { setError('Ventes encaissées invalide'); setSubmitting(false); return }
-      await addVente({ membreId: profile.uid, membrePseudo: profile.pseudo, itemId: selectedItemId, itemNom: item?.nom || selectedItemId, quantite: qty, cashSale: cash, prixAchatUnitaire: prixAchat, coutAchat, benefSale: cash - coutAchat, type: 'normale' })
+      await addVente({ requireStock: selectedItem?.requireStock !== false, membreId: profile.uid, membrePseudo: profile.pseudo, itemId: selectedItemId, itemNom: item?.nom || selectedItemId, quantite: qty, cashSale: cash, prixAchatUnitaire: prixAchat, coutAchat, benefSale: cash - coutAchat, type: 'normale' })
     } else {
-      await addVente({ membreId: profile.uid, membrePseudo: profile.pseudo, itemId: selectedItemId, itemNom: item?.nom || selectedItemId, quantite: qty, cashSale: 0, prixAchatUnitaire: prixAchat, coutAchat, benefSale: -coutAchat, type: 'nulle' })
+      await addVente({ requireStock: selectedItem?.requireStock !== false, membreId: profile.uid, membrePseudo: profile.pseudo, itemId: selectedItemId, itemNom: item?.nom || selectedItemId, quantite: qty, cashSale: 0, prixAchatUnitaire: prixAchat, coutAchat, benefSale: -coutAchat, type: 'nulle' })
     }
 
     setQuantite(''); setCashSale(''); setCashManual(false); setShowForm(false); setSubmitting(false)
