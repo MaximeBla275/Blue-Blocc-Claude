@@ -7,6 +7,7 @@ import { useAuth } from '@/lib/auth-context'
 import { useRealtime } from '@/lib/useRealtime'
 import { getVentes, getMembers, getEntrepots, getParametres, getTreso, getSemaines } from '@/lib/db'
 import { Vente, Member, Entrepot, Parametres, Treso } from '@/types'
+import { Item } from '@/types'
 import { formatMoney, formatKg, getSemaine, calculerSalaire, getRoleDisplay } from '@/lib/utils'
 import { ChevronLeft, ChevronRight, CheckCircle, Package } from 'lucide-react'
 
@@ -14,6 +15,7 @@ export default function MembreDashboard() {
   const { profile, hasPermission, customRoles } = useAuth()
   const [ventes, setVentes] = useState<Vente[]>([])
   const [membres, setMembres] = useState<Member[]>([])
+  const [items, setItems] = useState<Item[]>([])
   const [entrepots, setEntrepots] = useState<Entrepot[]>([])
   const [params, setParams] = useState<Parametres | null>(null)
   const [treso, setTreso] = useState<Treso | null>(null)
@@ -24,7 +26,7 @@ export default function MembreDashboard() {
   const load = async () => {
       setLoading(true)
       const [v, m, e, p, t, s] = await Promise.all([getVentes({ semaine }), getMembers(), getEntrepots(), getParametres(), getTreso(), getSemaines()])
-      setVentes(v); setMembres(m); setEntrepots(e); setParams(p); setTreso(t)
+      setVentes(v); setMembres(m); setItems(it || []); setEntrepots(e); setParams(p); setTreso(t)
       setSemaines(Array.from(new Set([getSemaine(), ...s])).sort().reverse())
       setLoading(false)
   }
@@ -41,7 +43,7 @@ export default function MembreDashboard() {
     if (!params) return []
     return membres.map(m => {
       const mv = ventesNormales.filter(v => v.membreId === m.uid)
-      const kg = mv.reduce((s, v) => s + v.quantite, 0)
+      const kg = mv.filter(v => items.find(i => i.id === v.itemId)?.compteQuota !== false).reduce((s, v) => s + v.quantite, 0)
       const cashSale = mv.reduce((s, v) => s + v.cashSale, 0)
       const benefSale = mv.reduce((s, v) => s + v.benefSale, 0)
       const pct = Math.min(100, (kg / params.quotaIndividuel) * 100)
