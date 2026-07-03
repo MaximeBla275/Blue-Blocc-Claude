@@ -107,7 +107,8 @@ export default function StockPage() {
     setRechargeId(null)
   }
 
-  const stockTotalGlobal = entrepots.reduce((s, e) => s + e.stocks.reduce((a, b) => a + b.quantite, 0), 0)
+  const stockTotalGlobal = entrepots.reduce((s, e) => s + e.stocks.reduce((a, b) => a + ((b as any).occupePlace !== false ? b.quantite : 0), 0), 0)
+  const stockTotalAvecHors = entrepots.reduce((s, e) => s + e.stocks.reduce((a, b) => a + b.quantite, 0), 0)
   const capaciteTotale = entrepots.reduce((s, e) => s + (e.capaciteMax || 0), 0)
 
   useRealtime(load)
@@ -129,6 +130,7 @@ export default function StockPage() {
             <p className="text-sm mt-1" style={{ color: 'var(--blocc-muted)' }}>
               Total : <strong className="text-white">{formatKg(stockTotalGlobal)}</strong>
               {capaciteTotale > 0 && <> / <strong className="text-white">{formatKg(capaciteTotale)}</strong></>}
+              {stockTotalAvecHors !== stockTotalGlobal && <span style={{ color: '#a78bfa' }}> · {formatKg(stockTotalAvecHors - stockTotalGlobal)} hors capacité</span>}
             </p>
           </div>
           {canGerer && (
@@ -162,7 +164,8 @@ export default function StockPage() {
           <div className="space-y-4">
             {entrepots.map(e => {
               const stockE = e.stocks.reduce((s, st) => s + st.quantite, 0)
-              const pct = e.capaciteMax > 0 ? Math.min(100, stockE / e.capaciteMax * 100) : 0
+              const stockOccupe = e.stocks.reduce((s, st) => s + ((st as any).occupePlace !== false ? st.quantite : 0), 0)
+              const pct = e.capaciteMax > 0 ? Math.min(100, stockOccupe / e.capaciteMax * 100) : 0
 
               return (
                 <div key={e.id} className="card p-6">
@@ -179,8 +182,13 @@ export default function StockPage() {
                         <div className="flex-1">
                           <div className="text-lg font-bold text-white">{e.nom}</div>
                           <div className="text-3xl font-black mt-1" style={{ color: pct >= 90 ? '#f87171' : pct >= 60 ? '#fbbf24' : '#60a5fa' }}>
-                            {formatKg(stockE)} <span className="text-base font-normal" style={{ color: 'var(--blocc-muted)' }}>/ {formatKg(e.capaciteMax)}</span>
+                            {formatKg(stockOccupe)} <span className="text-base font-normal" style={{ color: 'var(--blocc-muted)' }}>/ {formatKg(e.capaciteMax)}</span>
                           </div>
+                          {stockE !== stockOccupe && (
+                            <div className="text-xs mt-0.5" style={{ color: '#a78bfa' }}>
+                              + {formatKg(stockE - stockOccupe)} hors capacité (kits, équipements...)
+                            </div>
+                          )}
                           <div className="progress-bar mt-3">
                             <div className="progress-fill" style={{ width: `${pct}%`, background: pct >= 90 ? 'linear-gradient(90deg,#ef4444,#f87171)' : undefined }} />
                           </div>
