@@ -1,729 +1,337 @@
-import { supabase } from './supabase'
-import {
-  Member, Vente, DemandeStock, Entrepot, Item,
-  Parametres, StockItem, Treso, TresoMouvement,
-  CustomRole, Permission, RendementItem
-} from '@/types'
-import { getSemaine } from './utils'
+'use client'
 
-const genId = (p: string) => `${p}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-const now = () => new Date().toISOString()
+import React, { useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
+import AppLayout from '@/components/layout/AppLayout'
+import { useAuth } from '@/lib/auth-context'
+import { useRealtime } from '@/lib/useRealtime'
+import { getEntrepots, getItems, createEntrepot, updateEntrepot, rechargerEntrepot, deleteEntrepot, transfererStock } from '@/lib/db'
+import { Entrepot, Item } from '@/types'
+import { formatKg, formatMoney } from '@/lib/utils'
+import { Package, Plus, Pencil, Trash2, RefreshCw, ChevronDown, ChevronUp, ArrowRightLeft } from 'lucide-react'
 
-export const ALL_PERMISSIONS: { id: Permission; label: string; desc: string }[] = [
-  { id: 'faire_ventes', label: 'Faire des ventes', desc: 'Enregistrer des ventes' },
-  { id: 'faire_demandes', label: 'Faire des demandes', desc: 'Demander du stock' },
-  { id: 'voir_stock', label: 'Voir le stock', desc: 'Accès page stock en lecture' },
-  { id: 'gerer_stock', label: 'Gérer le stock', desc: 'Créer/recharger/modifier entrepôts' },
-  { id: 'voir_treso', label: 'Voir la tréso', desc: 'Voir la trésorerie complète' },
-  { id: 'voir_membres', label: 'Voir les membres', desc: 'Accès à la liste des membres' },
-  { id: 'gerer_membres', label: 'Gérer les membres', desc: 'Créer/modifier/supprimer membres' },
-  { id: 'gerer_demandes', label: 'Valider demandes', desc: 'Valider ou refuser les demandes de stock' },
-  { id: 'voir_rendements', label: 'Voir les rendements', desc: 'Stats de rendement par produit' },
-  { id: 'voir_dashboard_lead', label: 'Dashboard lead', desc: 'Accès au dashboard complet lead' },
-  { id: 'gerer_payes', label: 'Gérer les payes', desc: "Accès onglet payes et config salaires" },
-  { id: 'gerer_roles', label: 'Gérer les rôles', desc: 'Créer/modifier les rôles personnalisés' },
-  { id: 'voir_coffre', label: 'Voir le coffre', desc: 'Accès à la page coffre et transferts' },
-  { id: 'modifier_treso', label: 'Modifier la tréso', desc: 'Ajuster manuellement le solde de la tréso' },
-]
+export default function StockPage() {
+  const { profile, hasPermission, isLead } = useAuth()
+  const router = useRouter()
+  const [entrepots, setEntrepots] = useState<Entrepot[]>([])
+  const [items, setItems] = useState<Item[]>([])
+  const [loading, setLoading] = useState(true)
+  const [showCreate, setShowCreate] = useState(false)
+  const [editId, setEditId] = useState<string | null>(null)
+  const [rechargeId, setRechargeId] = useState<string | null>(null)
+  const [transferId, setTransferId] = useState<string | null>(null)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
 
-const ALL_PERMS: Permission[] = ALL_PERMISSIONS.map(p => p.id) as Permission[]
+  const [newNom, setNewNom] = useState('')
+  const [newCapacite, setNewCapacite] = useState('1500')
+  const [editNom, setEditNom] = useState('')
+  const [editCapacite, setEditCapacite] = useState('')
 
-export const SYSTEM_ROLE_PERMISSIONS: Record<string, Permission[]> = {
-  'lead': ALL_PERMS,
-  'co-lead': ALL_PERMS,
-  'membre': ['faire_ventes', 'faire_demandes', 'voir_membres', 'voir_rendements'],
-}
+  const [rechargeItemId, setRechargeItemId] = useState('')
+  const [rechargeQty, setRechargeQty] = useState('')
+  const [rechargePrix, setRechargePrix] = useState('')
 
-export function getMemberPermissions(member: Member, customRoles: CustomRole[]): Permission[] {
-  if (member.role === 'lead' || member.role === 'co-lead') return ALL_PERMS
-  if (member.customRoleId) {
-    const cr = customRoles.find(r => r.id === member.customRoleId)
-    if (cr) return cr.permissions
-  }
-  return SYSTEM_ROLE_PERMISSIONS['membre']
-}
+  const [transferItemId, setTransferItemId] = useState('')
+  const [transferQty, setTransferQty] = useState('')
+  const [transferDestId, setTransferDestId] = useState('')
 
-// ─── HELPERS ─────────────────────────────────────────────────────────────────
-function mapMembre(row: Record<string, unknown>): Member & { password: string } {
-  return {
-    uid: String(row.uid),
-    pseudo: String(row.pseudo),
-    role: String(row.role),
-    customRoleId: row.custom_role_id ? String(row.custom_role_id) : undefined,
-    createdAt: String(row.created_at),
-    password: String(row.password),
-  }
-}
+  const [error, setError] = useState('')
 
-function mapItem(row: Record<string, unknown>): Item {
-  return {
-    id: String(row.id),
-    nom: String(row.nom),
-    prixAchat: Number(row.prix_achat),
-    prixVenteMoyen: Number(row.prix_vente_moyen),
-    unite: String(row.unite),
-    requireStock: row.require_stock !== false && row.require_stock !== 0,
-    occupePlace: row.occupe_place !== false && row.occupe_place !== 0,
-    createdAt: String(row.created_at),
-  }
-}
+  const canGerer = isLead || hasPermission('gerer_stock')
 
-function mapEntrepot(row: Record<string, unknown>, stocks: StockItem[]): Entrepot {
-  return {
-    id: String(row.id),
-    nom: String(row.nom),
-    capaciteMax: Number(row.capacite_max),
-    stocks,
-    createdAt: String(row.created_at),
-  }
-}
-
-function mapVente(row: Record<string, unknown>): Vente {
-  return {
-    id: String(row.id),
-    membreId: String(row.membre_id),
-    membrePseudo: String(row.membre_pseudo),
-    itemId: String(row.item_id),
-    itemNom: String(row.item_nom),
-    quantite: Number(row.quantite),
-    cashSale: Number(row.cash_sale),
-    prixAchatUnitaire: Number(row.prix_achat_unitaire),
-    coutAchat: Number(row.cout_achat),
-    benefSale: Number(row.benef_sale),
-    type: row.type as 'normale' | 'nulle',
-    semaine: String(row.semaine),
-    createdAt: String(row.created_at),
-  }
-}
-
-function mapDemande(row: Record<string, unknown>): DemandeStock {
-  return {
-    id: String(row.id),
-    membreId: String(row.membre_id),
-    membrePseudo: String(row.membre_pseudo),
-    itemId: String(row.item_id),
-    itemNom: String(row.item_nom),
-    quantite: Number(row.quantite),
-    prixAchat: Number(row.prix_achat),
-    montantTotal: Number(row.montant_total),
-    statut: row.statut as 'en_attente' | 'validee' | 'refusee',
-    entrepotId: String(row.entrepot_id),
-    createdAt: String(row.created_at),
-    traiteeBy: row.traitee_by ? String(row.traitee_by) : undefined,
-    traiteeAt: row.traitee_at ? String(row.traitee_at) : undefined,
-  }
-}
-
-// ─── AUTH ─────────────────────────────────────────────────────────────────────
-export async function loginMembre(pseudo: string, password: string): Promise<Member & { password: string }> {
-  const { data, error } = await supabase
-    .from('membres')
-    .select('*')
-    .ilike('pseudo', pseudo.trim())
-    .single()
-  if (error || !data) throw new Error('Pseudo ou mot de passe incorrect')
-  const membre = mapMembre(data as Record<string, unknown>)
-  if (membre.password !== password) throw new Error('Pseudo ou mot de passe incorrect')
-  return membre
-}
-
-export async function updatePassword(uid: string, password: string): Promise<void> {
-  await supabase.from('membres').update({ password, must_change_password: false }).eq('uid', uid)
-}
-
-// ─── CUSTOM ROLES ─────────────────────────────────────────────────────────────
-export async function getCustomRoles(): Promise<CustomRole[]> {
-  const { data } = await supabase.from('custom_roles').select('*').order('ordre', { ascending: true }).order('created_at')
-  return (data || []).map((r: Record<string, unknown>) => ({
-    id: String(r.id),
-    nom: String(r.nom),
-    permissions: (r.permissions as string[]) as Permission[],
-    couleur: String(r.couleur),
-    ordre: Number(r.ordre ?? 0),
-    createdAt: String(r.created_at),
-  }))
-}
-
-export async function createCustomRole(nom: string, permissions: Permission[], couleur: string): Promise<void> {
-  const { data: existing } = await supabase.from('custom_roles').select('ordre').order('ordre', { ascending: false }).limit(1)
-  const nextOrdre = existing && existing.length > 0 ? Number((existing[0] as Record<string, unknown>).ordre) + 1 : 0
-  await supabase.from('custom_roles').insert({ id: genId('role'), nom: nom.trim(), permissions, couleur, ordre: nextOrdre })
-}
-
-export async function updateCustomRole(roleId: string, data: Partial<Pick<CustomRole, 'nom' | 'permissions' | 'couleur'>>): Promise<void> {
-  await supabase.from('custom_roles').update({
-    ...(data.nom && { nom: data.nom }),
-    ...(data.permissions && { permissions: data.permissions }),
-    ...(data.couleur && { couleur: data.couleur }),
-  }).eq('id', roleId)
-}
-
-export async function deleteCustomRole(roleId: string): Promise<void> {
-  await supabase.from('custom_roles').delete().eq('id', roleId)
-}
-
-// ─── PARAMS ───────────────────────────────────────────────────────────────────
-export async function getParametres(): Promise<Parametres> {
-  const [{ data: p }, { data: t }] = await Promise.all([
-    supabase.from('parametres').select('*').eq('id', 1).single(),
-    supabase.from('treso').select('*').eq('id', 1).single(),
-  ])
-  return {
-    nomGang: p ? String(p.nom_gang) : 'Rollin Blues',
-    tresoCapitalInitial: t ? Number(t.capital_initial) : 0,
-    tresoObjectif: t ? Number(t.objectif) : 1500000,
-    quotaIndividuel: p ? Number(p.quota_individuel) : 600,
-    objectifGlobal: p ? Number(p.objectif_global) : 3000,
-    salaireBase: p ? Number(p.salaire_base) : 30000,
-    bonusMontant: p ? Number(p.bonus_montant) : 2000,
-    bonusPalier: p ? Number(p.bonus_palier) : 200,
-    coffreObjectif: p ? Number(p.coffre_objectif ?? 500000) : 500000,
-  }
-}
-
-export async function setParametres(params: Partial<Parametres>): Promise<void> {
-  const updates: Record<string, unknown> = {}
-  if (params.nomGang !== undefined) updates.nom_gang = params.nomGang
-  if (params.quotaIndividuel !== undefined) updates.quota_individuel = params.quotaIndividuel
-  if (params.objectifGlobal !== undefined) updates.objectif_global = params.objectifGlobal
-  if (params.salaireBase !== undefined) updates.salaire_base = params.salaireBase
-  if (params.bonusMontant !== undefined) updates.bonus_montant = params.bonusMontant
-  if (params.bonusPalier !== undefined) updates.bonus_palier = params.bonusPalier
-  if (Object.keys(updates).length > 0) {
-    await supabase.from('parametres').upsert({ id: 1, ...updates, updated_at: now() })
-  }
-
-  if (params.tresoCapitalInitial !== undefined || params.tresoObjectif !== undefined) {
-    const tresoUpdates: Record<string, unknown> = {}
-    if (params.tresoCapitalInitial !== undefined) {
-      const { data: t } = await supabase.from('treso').select('capital_initial').eq('id', 1).single()
-      const oldCapital = t ? Number(t.capital_initial) : 0
-      const diff = params.tresoCapitalInitial - oldCapital
-      tresoUpdates.capital_initial = params.tresoCapitalInitial
-      // Adjust solde by the difference
-      const { data: treso } = await supabase.from('treso').select('solde').eq('id', 1).single()
-      tresoUpdates.solde = (treso ? Number(treso.solde) : 0) + diff
+  useEffect(() => {
+    if (profile && !hasPermission('voir_stock') && !hasPermission('gerer_stock')) {
+      router.replace('/dashboard')
     }
-    if (params.tresoObjectif !== undefined) tresoUpdates.objectif = params.tresoObjectif
-    tresoUpdates.updated_at = now()
-    await supabase.from('treso').upsert({ id: 1, ...tresoUpdates })
+  }, [profile])
+
+  const load = async () => {
+    const [e, i] = await Promise.all([getEntrepots(), getItems()])
+    setEntrepots(e); setItems(i); setLoading(false)
   }
-}
 
-// ─── TRESO ────────────────────────────────────────────────────────────────────
-export async function getTreso(): Promise<Treso> {
-  return getTresoComplete()
-}
+  useEffect(() => { load() }, [])
 
-async function addTresoMouvement(type: 'entree' | 'sortie', montant: number, label: string, ref?: string): Promise<void> {
-  const { data: t } = await supabase.from('treso').select('solde').eq('id', 1).single()
-  const currentSolde = t ? Number(t.solde) : 0
-  const newSolde = type === 'entree' ? currentSolde + montant : currentSolde - montant
-  await Promise.all([
-    supabase.from('treso').update({ solde: newSolde, updated_at: now() }).eq('id', 1),
-    supabase.from('treso_mouvements').insert({ id: genId('mv'), type, montant, label, ref, created_at: now() }),
-  ])
-}
-
-export async function resetTreso(): Promise<void> {
-  const { data: t } = await supabase.from('treso').select('capital_initial').eq('id', 1).single()
-  const capital = t ? Number(t.capital_initial) : 0
-  await Promise.all([
-    supabase.from('treso').update({ solde: capital, updated_at: now() }).eq('id', 1),
-    supabase.from('treso_mouvements').delete().neq('id', ''),
-  ])
-  if (capital > 0) {
-    await supabase.from('treso_mouvements').insert({ id: genId('mv'), type: 'init', montant: capital, label: 'Capital initial (reset)', created_at: now() })
+  const handleCreate = async (ev: React.FormEvent) => {
+    ev.preventDefault(); setError('')
+    if (!newNom.trim() || Number(newCapacite) <= 0) return setError('Données invalides')
+    await createEntrepot(newNom.trim(), Number(newCapacite))
+    setNewNom(''); setNewCapacite('1500'); setShowCreate(false); load()
   }
-}
 
-// ─── ITEMS ────────────────────────────────────────────────────────────────────
-export async function getItems(): Promise<Item[]> {
-  const { data } = await supabase.from('items').select('*').order('created_at')
-  return (data || []).map(r => mapItem(r as Record<string, unknown>))
-}
-
-export async function createItem(nom: string, prixAchat: number, unite: string, requireStock = true, occupePlace = true): Promise<void> {
-  await supabase.from('items').insert({ id: genId('item'), nom: nom.trim(), prix_achat: prixAchat, prix_vente_moyen: 0, unite: unite || 'kg', require_stock: requireStock, occupe_place: occupePlace })
-}
-
-export async function updateItem(itemId: string, data: Partial<Pick<Item, 'nom' | 'prixAchat' | 'prixVenteMoyen' | 'unite' | 'requireStock' | 'occupePlace'>>): Promise<void> {
-  const updates: Record<string, unknown> = {}
-  if (data.nom !== undefined) updates.nom = data.nom
-  if (data.prixAchat !== undefined) updates.prix_achat = data.prixAchat
-  if (data.prixVenteMoyen !== undefined) updates.prix_vente_moyen = data.prixVenteMoyen
-  if (data.unite !== undefined) updates.unite = data.unite
-  if (data.requireStock !== undefined) updates.require_stock = data.requireStock
-  if (data.occupePlace !== undefined) updates.occupe_place = data.occupePlace
-  await supabase.from('items').update(updates).eq('id', itemId)
-}
-
-export async function deleteItem(itemId: string): Promise<void> {
-  await supabase.from('items').delete().eq('id', itemId)
-}
-
-export async function updateItemPrixVente(itemId: string, prixVenteMoyen: number): Promise<void> {
-  await supabase.from('items').update({ prix_vente_moyen: prixVenteMoyen }).eq('id', itemId)
-}
-
-// ─── MEMBERS ──────────────────────────────────────────────────────────────────
-export async function getMembers(): Promise<Member[]> {
-  const { data } = await supabase.from('membres').select('*').order('created_at')
-  return (data || []).map(r => {
-    const m = mapMembre(r as Record<string, unknown>)
-    const { password, ...safe } = m
-    void password
-    return safe
-  })
-}
-
-export async function createMember(pseudo: string, role: string, password: string, creatorUid: string, customRoleId?: string): Promise<void> {
-  const clean = pseudo.trim()
-  if (!clean) throw new Error('Pseudo requis')
-  const { data: existing } = await supabase.from('membres').select('uid').ilike('pseudo', clean).single()
-  if (existing) throw new Error('Ce pseudo existe déjà')
-  await supabase.from('membres').insert({
-    uid: genId('member'), pseudo: clean, role,
-    password: password.trim() || 'membre',
-    custom_role_id: customRoleId || null,
-    must_change_password: true,
-    created_by: creatorUid,
-  })
-}
-
-export async function updateMemberRole(memberId: string, role: string, customRoleId?: string): Promise<void> {
-  await supabase.from('membres').update({ role, custom_role_id: customRoleId || null }).eq('uid', memberId)
-}
-
-export async function updateMemberPassword(memberId: string, password: string): Promise<void> {
-  await supabase.from('membres').update({ password }).eq('uid', memberId)
-}
-
-export async function deleteMember(memberId: string): Promise<void> {
-  await supabase.from('membres').delete().eq('uid', memberId)
-}
-
-// ─── ENTREPOTS ────────────────────────────────────────────────────────────────
-export async function getEntrepots(): Promise<Entrepot[]> {
-  const [{ data: entrepots }, { data: stocks }] = await Promise.all([
-    supabase.from('entrepots').select('*').order('created_at'),
-    supabase.from('stocks').select('*'),
-  ])
-  // Récupérer les items pour savoir lesquels occupent de la place
-  const { data: itemsData } = await supabase.from('items').select('id, occupe_place')
-  const itemPlaceMap = new Map((itemsData || []).map((i: Record<string, unknown>) => [String(i.id), i.occupe_place !== false && i.occupe_place !== 0]))
-
-  return (entrepots || []).map(e => {
-    const eStocks = (stocks || [])
-      .filter((s: Record<string, unknown>) => s.entrepot_id === e.id)
-      .map((s: Record<string, unknown>): StockItem & { occupePlace: boolean } => ({
-        itemId: String(s.item_id),
-        itemNom: String(s.item_nom),
-        quantite: Number(s.quantite),
-        prixAchatUnitaire: Number(s.prix_achat_unitaire),
-        occupePlace: itemPlaceMap.get(String(s.item_id)) ?? true,
-      }))
-    return mapEntrepot(e as Record<string, unknown>, eStocks)
-  })
-}
-
-export async function createEntrepot(nom: string, capaciteMax = 1500): Promise<void> {
-  await supabase.from('entrepots').insert({ id: genId('entrepot'), nom: nom.trim(), capacite_max: capaciteMax })
-}
-
-export async function updateEntrepot(entrepotId: string, data: Partial<Pick<Entrepot, 'nom' | 'capaciteMax'>>): Promise<void> {
-  const updates: Record<string, unknown> = {}
-  if (data.nom !== undefined) updates.nom = data.nom
-  if (data.capaciteMax !== undefined) updates.capacite_max = data.capaciteMax
-  await supabase.from('entrepots').update(updates).eq('id', entrepotId)
-}
-
-export async function deleteEntrepot(entrepotId: string): Promise<void> {
-  await supabase.from('entrepots').delete().eq('id', entrepotId)
-}
-
-async function upsertStock(entrepotId: string, itemId: string, itemNom: string, quantite: number, prixAchatUnitaire: number): Promise<void> {
-  const { data: existing } = await supabase.from('stocks').select('*').eq('entrepot_id', entrepotId).eq('item_id', itemId).single()
-  if (existing) {
-    const totalQty = Number(existing.quantite) + quantite
-    const newPrix = totalQty > 0 ? (Number(existing.quantite) * Number(existing.prix_achat_unitaire) + quantite * prixAchatUnitaire) / totalQty : prixAchatUnitaire
-    await supabase.from('stocks').update({ quantite: totalQty, prix_achat_unitaire: newPrix }).eq('entrepot_id', entrepotId).eq('item_id', itemId)
-  } else {
-    await supabase.from('stocks').insert({ id: genId('stock'), entrepot_id: entrepotId, item_id: itemId, item_nom: itemNom, quantite, prix_achat_unitaire: prixAchatUnitaire })
+  const handleEditSave = async (id: string) => {
+    setError('')
+    const e = entrepots.find(x => x.id === id)
+    const stockActuel = e?.stocks.reduce((s, st) => s + st.quantite, 0) || 0
+    if (Number(editCapacite) < stockActuel) return setError(`Capacité trop faible (stock: ${formatKg(stockActuel)})`)
+    await updateEntrepot(id, { nom: editNom.trim(), capaciteMax: Number(editCapacite) })
+    setEditId(null); load()
   }
-}
 
-export async function rechargerEntrepot(entrepotId: string, itemId: string, itemNom: string, quantite: number, prixAchat: number): Promise<void> {
-  const { data: e } = await supabase.from('entrepots').select('nom').eq('id', entrepotId).single()
-  await upsertStock(entrepotId, itemId, itemNom, quantite, prixAchat)
-  await addTresoMouvement('sortie', quantite * prixAchat, `Achat ${itemNom} — ${e?.nom || entrepotId}`, genId('recharge'))
-}
-
-export async function getStockDisponible(itemId: string): Promise<{ quantite: number; prixAchatUnitaire: number }> {
-  const { data } = await supabase.from('stocks').select('*').eq('item_id', itemId)
-  const stocks = data || []
-  const totalQty = stocks.reduce((s: number, st: Record<string, unknown>) => s + Number(st.quantite), 0)
-  const totalValue = stocks.reduce((s: number, st: Record<string, unknown>) => s + Number(st.quantite) * Number(st.prix_achat_unitaire), 0)
-  return { quantite: totalQty, prixAchatUnitaire: totalQty > 0 ? totalValue / totalQty : 0 }
-}
-
-export async function transfererStock(fromEntrepotId: string, toEntrepotId: string, itemId: string, itemNom: string, quantite: number): Promise<void> {
-  const { data: fromStock } = await supabase.from('stocks').select('*').eq('entrepot_id', fromEntrepotId).eq('item_id', itemId).single()
-  if (!fromStock) return
-  const prixUnitaire = Number(fromStock.prix_achat_unitaire)
-  const newQty = Number(fromStock.quantite) - quantite
-  if (newQty <= 0) {
-    await supabase.from('stocks').delete().eq('entrepot_id', fromEntrepotId).eq('item_id', itemId)
-  } else {
-    await supabase.from('stocks').update({ quantite: newQty }).eq('entrepot_id', fromEntrepotId).eq('item_id', itemId)
+  const handleRecharge = async (id: string) => {
+    setError('')
+    const qty = Number(rechargeQty); const prix = Number(rechargePrix)
+    if (!rechargeItemId || qty <= 0 || prix <= 0) return setError('Données invalides')
+    const e = entrepots.find(x => x.id === id)
+    const stockActuel = e?.stocks.reduce((s, st) => s + st.quantite, 0) || 0
+    if (e?.capaciteMax && stockActuel + qty > e.capaciteMax) return setError('Capacité dépassée')
+    const item = items.find(i => i.id === rechargeItemId)
+    await rechargerEntrepot(id, rechargeItemId, item?.nom || rechargeItemId, qty, prix)
+    setRechargeId(null); setRechargeQty(''); setRechargePrix(''); setRechargeItemId(''); load()
   }
-  await upsertStock(toEntrepotId, itemId, itemNom, quantite, prixUnitaire)
-}
 
-// ─── VENTES ───────────────────────────────────────────────────────────────────
-export async function getVentes(options?: { membreId?: string; semaine?: string }): Promise<Vente[]> {
-  let q = supabase.from('ventes').select('*').order('created_at', { ascending: false })
-  if (options?.membreId) q = q.eq('membre_id', options.membreId)
-  if (options?.semaine) q = q.eq('semaine', options.semaine)
-  const { data } = await q
-  return (data || []).map(r => mapVente(r as Record<string, unknown>))
-}
+  const handleTransfert = async (fromId: string) => {
+    setError('')
+    const qty = Number(transferQty)
+    if (!transferItemId) return setError('Choisis un item')
+    if (qty <= 0) return setError('Quantité invalide')
+    if (!transferDestId) return setError('Choisis un entrepôt de destination')
+    if (transferDestId === fromId) return setError('Source et destination identiques')
 
-export async function getSemaines(): Promise<string[]> {
-  const { data } = await supabase.from('ventes').select('semaine')
-  const semaines = Array.from(new Set((data || []).map((v: Record<string, unknown>) => String(v.semaine)))).sort().reverse()
-  return semaines
-}
+    const from = entrepots.find(e => e.id === fromId)
+    const stockFrom = from?.stocks.find(s => s.itemId === transferItemId)
+    if (!stockFrom || stockFrom.quantite < qty) return setError(`Stock insuffisant : ${formatKg(stockFrom?.quantite || 0)} disponibles`)
 
-export async function addVente(vente: Omit<Vente, 'id' | 'semaine' | 'createdAt'> & { requireStock?: boolean }): Promise<void> {
-  const semaine = getSemaine()
-  const id = genId('vente')
-  // Déduire stock seulement si l'item le requiert
-  if (vente.requireStock !== false) {
-    const { data: stocks } = await supabase.from('stocks').select('*').eq('item_id', vente.itemId).order('quantite', { ascending: false })
-    if (stocks && stocks.length > 0) {
-      let remaining = vente.quantite
-      for (const s of stocks as Record<string, unknown>[]) {
-        if (remaining <= 0) break
-        const qty = Math.min(Number(s.quantite), remaining)
-        const newQty = Number(s.quantite) - qty
-        if (newQty <= 0) {
-          await supabase.from('stocks').delete().eq('entrepot_id', s.entrepot_id).eq('item_id', vente.itemId)
-        } else {
-          await supabase.from('stocks').update({ quantite: newQty }).eq('entrepot_id', s.entrepot_id).eq('item_id', vente.itemId)
-        }
-        remaining -= qty
-      }
-    }
+    const to = entrepots.find(e => e.id === transferDestId)
+    const stockTo = to?.stocks.reduce((s, st) => s + st.quantite, 0) || 0
+    if (to?.capaciteMax && stockTo + qty > to.capaciteMax) return setError(`Capacité de destination dépassée`)
+
+    const item = items.find(i => i.id === transferItemId)
+    await transfererStock(fromId, transferDestId, transferItemId, item?.nom || transferItemId, qty)
+    setTransferId(null); setTransferQty(''); setTransferItemId(''); setTransferDestId(''); load()
   }
-  await supabase.from('ventes').insert({
-    id, membre_id: vente.membreId, membre_pseudo: vente.membrePseudo,
-    item_id: vente.itemId, item_nom: vente.itemNom,
-    quantite: vente.quantite, cash_sale: vente.cashSale,
-    prix_achat_unitaire: vente.prixAchatUnitaire, cout_achat: vente.coutAchat,
-    benef_sale: vente.benefSale, type: vente.type, semaine,
-  })
-  if (vente.type === 'normale' && vente.cashSale > 0) {
-    await addTresoMouvement('entree', vente.cashSale, `Vente ${vente.itemNom} — ${vente.membrePseudo}`, id)
+
+  const openTransfert = (entrepotId: string) => {
+    setTransferId(transferId === entrepotId ? null : entrepotId)
+    setTransferItemId(''); setTransferQty(''); setTransferDestId('')
+    setRechargeId(null)
   }
-}
 
-// ─── DEMANDES ─────────────────────────────────────────────────────────────────
-export async function getDemandes(options?: { membreId?: string; statut?: string }): Promise<DemandeStock[]> {
-  let q = supabase.from('demandes').select('*').order('created_at', { ascending: false })
-  if (options?.membreId) q = q.eq('membre_id', options.membreId)
-  if (options?.statut) q = q.eq('statut', options.statut)
-  const { data } = await q
-  return (data || []).map(r => mapDemande(r as Record<string, unknown>))
-}
+  const stockTotalGlobal = entrepots.reduce((s, e) => s + e.stocks.reduce((a, b) => a + ((b as any).occupePlace !== false ? b.quantite : 0), 0), 0)
+  const stockTotalAvecHors = entrepots.reduce((s, e) => s + e.stocks.reduce((a, b) => a + b.quantite, 0), 0)
+  const capaciteTotale = entrepots.reduce((s, e) => s + (e.capaciteMax || 0), 0)
 
-export async function addDemande(demande: Omit<DemandeStock, 'id' | 'createdAt' | 'statut'>): Promise<void> {
-  await supabase.from('demandes').insert({
-    id: genId('demande'), membre_id: demande.membreId, membre_pseudo: demande.membrePseudo,
-    item_id: demande.itemId, item_nom: demande.itemNom, quantite: demande.quantite,
-    prix_achat: demande.prixAchat, montant_total: demande.montantTotal,
-    entrepot_id: demande.entrepotId, statut: 'en_attente',
-  })
-}
+  useRealtime(load)
 
-export async function traiterDemande(demandeId: string, statut: 'validee' | 'refusee', traiteeBy: string): Promise<void> {
-  const { data: demande } = await supabase.from('demandes').select('*').eq('id', demandeId).single()
-  if (!demande) return
-  await supabase.from('demandes').update({ statut, traitee_by: traiteeBy, traitee_at: now() }).eq('id', demandeId)
-  if (statut === 'validee') {
-    const d = mapDemande(demande as Record<string, unknown>)
-    await upsertStock(d.entrepotId, d.itemId, d.itemNom, d.quantite, d.prixAchat)
-    await addTresoMouvement('sortie', d.quantite * d.prixAchat, `Achat ${d.itemNom} — demande de ${d.membrePseudo}`, demandeId)
-  }
-}
+  if (loading) return (
+    <AppLayout>
+      <div className="flex items-center justify-center h-64">
+        <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+      </div>
+    </AppLayout>
+  )
 
-// ─── RENDEMENTS ───────────────────────────────────────────────────────────────
-export async function getRendements(): Promise<RendementItem[]> {
-  const [items, ventes] = await Promise.all([getItems(), getVentes()])
-  const ventesNormales = ventes.filter(v => v.type === 'normale')
-  return items.map(item => {
-    const vi = ventesNormales.filter(v => v.itemId === item.id)
-    const totalKgVendus = vi.reduce((s, v) => s + v.quantite, 0)
-    const totalCashSale = vi.reduce((s, v) => s + v.cashSale, 0)
-    const prixVenteReel = totalKgVendus > 0 ? totalCashSale / totalKgVendus : 0
-    const prixVenteConfig = item.prixVenteMoyen || 0
-    const rendementConfig = prixVenteConfig > 0 && item.prixAchat > 0 ? ((prixVenteConfig - item.prixAchat) / item.prixAchat) * 100 : 0
-    const rendementReel = prixVenteReel > 0 && item.prixAchat > 0 ? ((prixVenteReel - item.prixAchat) / item.prixAchat) * 100 : 0
-    return { itemId: item.id, itemNom: item.nom, prixAchatMoyen: item.prixAchat, prixVenteConfig, prixVenteReel, rendementConfig, rendementReel, totalKgVendus, totalCashSale, nbVentes: vi.length }
-  })
-}
+  return (
+    <AppLayout>
+      <div className="max-w-4xl mx-auto space-y-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-2xl font-black text-white">Stock</h1>
+            <p className="text-sm mt-1" style={{ color: 'var(--blocc-muted)' }}>
+              Total : <strong className="text-white">{formatKg(stockTotalGlobal)}</strong>
+              {capaciteTotale > 0 && <> / <strong className="text-white">{formatKg(capaciteTotale)}</strong></>}
+              {stockTotalAvecHors !== stockTotalGlobal && <span style={{ color: '#a78bfa' }}> · {formatKg(stockTotalAvecHors - stockTotalGlobal)} hors capacité</span>}
+            </p>
+          </div>
+          {canGerer && (
+            <button className="btn-primary flex items-center gap-2" onClick={() => setShowCreate(true)}>
+              <Plus size={16} /> Nouvel entrepôt
+            </button>
+          )}
+        </div>
 
-// ─── NETTOYAGE HISTORIQUE ────────────────────────────────────────────────────
-export async function nettoyerHistorique(): Promise<void> {
-  const { data: p } = await supabase.from('parametres').select('nb_semaines_historique').eq('id', 1).single()
-  const nbSemaines = p ? Number(p.nb_semaines_historique) : 5
+        {error && (
+          <div className="text-sm text-red-400 px-4 py-3 rounded-lg" style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.2)' }}>
+            {error}
+          </div>
+        )}
 
-  // Calculer les semaines à garder
-  const { getSemainesAGarder } = await import('./utils')
-  const aGarder = getSemainesAGarder(nbSemaines)
+        {canGerer && showCreate && (
+          <form onSubmit={handleCreate} className="card p-6 grid grid-cols-1 md:grid-cols-[1fr_180px_auto_auto] gap-3">
+            <input className="input" placeholder="Nom entrepôt" value={newNom} onChange={e => setNewNom(e.target.value)} autoFocus />
+            <input className="input" type="number" min="1" placeholder="Capacité max (kg)" value={newCapacite} onChange={e => setNewCapacite(e.target.value)} />
+            <button type="submit" className="btn-primary">Créer</button>
+            <button type="button" className="btn-ghost" onClick={() => setShowCreate(false)}>Annuler</button>
+          </form>
+        )}
 
-  // Supprimer les ventes plus anciennes
-  const { data: toutesVentes } = await supabase.from('ventes').select('semaine')
-  const semainesDansDb = Array.from(new Set((toutesVentes || []).map((v: Record<string, unknown>) => String(v.semaine))))
-  const aSupprimer = semainesDansDb.filter(s => !aGarder.includes(s))
+        {entrepots.length === 0 ? (
+          <div className="card p-12 text-center" style={{ color: 'var(--blocc-muted)' }}>
+            <Package size={40} className="mx-auto mb-4 opacity-30" />
+            <p className="text-sm">Aucun entrepôt</p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {entrepots.map(e => {
+              const stockE = e.stocks.reduce((s, st) => s + st.quantite, 0)
+              const stockOccupe = e.stocks.reduce((s, st) => s + ((st as any).occupePlace !== false ? st.quantite : 0), 0)
+              const pct = e.capaciteMax > 0 ? Math.min(100, stockOccupe / e.capaciteMax * 100) : 0
 
-  // Supprimer les demandes traitées de plus de X semaines
-  const cutoffDate = new Date()
-  cutoffDate.setDate(cutoffDate.getDate() - nbSemaines * 7)
-  await supabase.from('demandes')
-    .delete()
-    .neq('statut', 'en_attente')
-    .lt('created_at', cutoffDate.toISOString())
+              return (
+                <div key={e.id} className="card p-6">
+                  {editId === e.id ? (
+                    <div className="grid grid-cols-1 md:grid-cols-[1fr_170px_auto_auto] gap-3">
+                      <input className="input" value={editNom} onChange={ev => setEditNom(ev.target.value)} autoFocus />
+                      <input className="input" type="number" min="1" value={editCapacite} onChange={ev => setEditCapacite(ev.target.value)} />
+                      <button className="btn-primary" onClick={() => handleEditSave(e.id)}>Sauver</button>
+                      <button className="btn-ghost" onClick={() => setEditId(null)}>Annuler</button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="flex-1">
+                          <div className="text-lg font-bold text-white">{e.nom}</div>
+                          <div className="text-3xl font-black mt-1" style={{ color: pct >= 90 ? '#f87171' : pct >= 60 ? '#fbbf24' : '#60a5fa' }}>
+                            {formatKg(stockOccupe)} <span className="text-base font-normal" style={{ color: 'var(--blocc-muted)' }}>/ {formatKg(e.capaciteMax)}</span>
+                          </div>
+                          {stockE !== stockOccupe && (
+                            <div className="text-xs mt-0.5" style={{ color: '#a78bfa' }}>
+                              + {formatKg(stockE - stockOccupe)} hors capacité (kits, équipements...)
+                            </div>
+                          )}
+                          <div className="progress-bar mt-3">
+                            <div className="progress-fill" style={{ width: `${pct}%`, background: pct >= 90 ? 'linear-gradient(90deg,#ef4444,#f87171)' : undefined }} />
+                          </div>
+                          <div className="text-xs mt-2" style={{ color: 'var(--blocc-muted)' }}>Remplissage : <strong className="text-white">{Math.round(pct)}%</strong></div>
+                        </div>
+                        {canGerer && (
+                          <div className="flex gap-2 flex-wrap justify-end">
+                            <button className="p-2 rounded-lg" style={{ color: 'var(--blocc-muted)', background: 'rgba(255,255,255,0.05)' }}
+                              onClick={() => { setRechargeId(rechargeId === e.id ? null : e.id); setTransferId(null); setRechargeItemId(items[0]?.id || ''); setRechargePrix(String(items[0]?.prixAchat || '')) }}
+                              title="Recharger"><RefreshCw size={15} /></button>
+                            <button className="p-2 rounded-lg" style={{ color: e.stocks.length > 0 ? '#a78bfa' : 'var(--blocc-muted)', background: e.stocks.length > 0 ? 'rgba(167,139,250,0.1)' : 'rgba(255,255,255,0.05)' }}
+                              onClick={() => openTransfert(e.id)}
+                              title="Transférer vers un autre entrepôt" disabled={e.stocks.length === 0}>
+                              <ArrowRightLeft size={15} />
+                            </button>
+                            <button className="p-2 rounded-lg" style={{ color: 'var(--blocc-muted)', background: 'rgba(255,255,255,0.05)' }}
+                              onClick={() => { setEditId(e.id); setEditNom(e.nom); setEditCapacite(String(e.capaciteMax)) }}
+                              title="Modifier"><Pencil size={15} /></button>
+                            <button className="p-2 rounded-lg" style={{ color: '#f87171', background: 'rgba(239,68,68,0.1)' }}
+                              onClick={async () => { if (!confirm('Supprimer cet entrepôt ?')) return; await deleteEntrepot(e.id); load() }}
+                              title="Supprimer"><Trash2 size={15} /></button>
+                          </div>
+                        )}
+                      </div>
 
-  if (aSupprimer.length > 0) {
-    for (const semaine of aSupprimer) {
-      await supabase.from('ventes').delete().eq('semaine', semaine)
-    }
-    // Aussi nettoyer les mouvements tréso trop anciens (garder 200 max)
-    const { data: mouvements } = await supabase
-      .from('treso_mouvements')
-      .select('id')
-      .order('created_at', { ascending: false })
-    if (mouvements && mouvements.length > 200) {
-      const aEffacer = (mouvements as Record<string, unknown>[]).slice(200).map(m => String(m.id))
-      for (const id of aEffacer) {
-        await supabase.from('treso_mouvements').delete().eq('id', id)
-      }
-    }
-  }
-}
+                      {/* Détail par item */}
+                      {e.stocks.length > 0 && (
+                        <div className="mt-3">
+                          <button className="flex items-center gap-1 text-xs" style={{ color: 'var(--blocc-muted)' }}
+                            onClick={() => setExpandedId(expandedId === e.id ? null : e.id)}>
+                            {expandedId === e.id ? <ChevronUp size={13} /> : <ChevronDown size={13} />} Détail items ({e.stocks.length})
+                          </button>
+                          {expandedId === e.id && (
+                            <div className="mt-2 space-y-1">
+                              {e.stocks.map(s => (
+                                <div key={s.itemId} className="flex justify-between text-xs px-3 py-2 rounded"
+                                  style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--blocc-border)' }}>
+                                  <span className="font-semibold text-white">{s.itemNom}</span>
+                                  <span style={{ color: 'var(--blocc-muted)' }}>
+                                    {formatKg(s.quantite)} · {formatMoney(s.prixAchatUnitaire)}/kg · val: {formatMoney(s.quantite * s.prixAchatUnitaire)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
-export async function getNbSemainesHistorique(): Promise<number> {
-  const { data } = await supabase.from('parametres').select('nb_semaines_historique').eq('id', 1).single()
-  return data ? Number(data.nb_semaines_historique) : 5
-}
+                      {/* Formulaire recharge */}
+                      {canGerer && rechargeId === e.id && (
+                        <div className="mt-4 pt-4 border-t" style={{ borderColor: 'var(--blocc-border)' }}>
+                          <div className="text-xs font-bold uppercase tracking-wide mb-3" style={{ color: 'var(--blocc-muted)' }}>
+                            Recharger — coût déduit de la tréso
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-[1fr_140px_140px_auto_auto] gap-3">
+                            <div>
+                              <label className="label">Item</label>
+                              <select className="input" value={rechargeItemId} onChange={ev => {
+                                setRechargeItemId(ev.target.value)
+                                const it = items.find(i => i.id === ev.target.value)
+                                if (it) setRechargePrix(String(it.prixAchat))
+                              }}>
+                                <option value="">-- Choisir --</option>
+                                {items.map(i => <option key={i.id} value={i.id}>{i.nom}</option>)}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="label">Quantité (kg)</label>
+                              <input className="input" type="number" min="1" value={rechargeQty} onChange={ev => setRechargeQty(ev.target.value)} />
+                            </div>
+                            <div>
+                              <label className="label">Prix achat $/kg</label>
+                              <input className="input" type="number" min="1" value={rechargePrix} onChange={ev => setRechargePrix(ev.target.value)} />
+                            </div>
+                            <button className="btn-success self-end" onClick={() => handleRecharge(e.id)}>Recharger</button>
+                            <button className="btn-ghost self-end" onClick={() => setRechargeId(null)}>Annuler</button>
+                          </div>
+                          {rechargeQty && rechargePrix && (
+                            <div className="mt-2 text-xs" style={{ color: '#f87171' }}>
+                              Sortie tréso : <strong>{formatMoney(Number(rechargeQty) * Number(rechargePrix))}</strong>
+                            </div>
+                          )}
+                        </div>
+                      )}
 
-export async function setNbSemainesHistorique(nb: number): Promise<void> {
-  await supabase.from('parametres').update({ nb_semaines_historique: nb }).eq('id', 1)
-}
-
-export async function supprimerDemande(demandeId: string): Promise<void> {
-  await supabase.from('demandes').delete().eq('id', demandeId)
-}
-
-export async function updateCustomRoleOrdre(roles: { id: string; ordre: number }[]): Promise<void> {
-  await Promise.all(roles.map(r => supabase.from('custom_roles').update({ ordre: r.ordre }).eq('id', r.id)))
-}
-
-// ─── TRESO HEBDOMADAIRE ──────────────────────────────────────────────────────
-export async function getTresoComplete(): Promise<import('@/types').Treso> {
-  const semaine = getSemaine()
-  const [{ data: t }, { data: m }, { data: h }] = await Promise.all([
-    supabase.from('treso').select('*').eq('id', 1).single(),
-    supabase.from('treso_mouvements').select('*').order('created_at', { ascending: false }).limit(50),
-    supabase.from('treso_semaines').select('*').order('semaine', { ascending: false }).limit(10),
-  ])
-  return {
-    solde: t ? Number(t.solde) : 0,
-    semaine,
-    mouvements: (m || []).map((mv: Record<string, unknown>) => ({
-      id: String(mv.id),
-      type: mv.type as import('@/types').TresoMouvement['type'],
-      montant: Number(mv.montant),
-      label: String(mv.label),
-      semaine: mv.semaine ? String(mv.semaine) : undefined,
-      ref: mv.ref ? String(mv.ref) : undefined,
-      createdAt: String(mv.created_at),
-    })),
-    historique: (h || []).map((s: Record<string, unknown>) => ({
-      semaine: String(s.semaine),
-      soldeFinal: Number(s.solde_final),
-      totalEntrees: Number(s.total_entrees),
-      totalSorties: Number(s.total_sorties),
-      createdAt: String(s.created_at),
-    })),
-  }
-}
-
-export async function ajusterTreso(montant: number, label: string, type: 'entree' | 'sortie' | 'ajustement'): Promise<void> {
-  const semaine = getSemaine()
-  const { data: t } = await supabase.from('treso').select('solde').eq('id', 1).single()
-  const currentSolde = t ? Number(t.solde) : 0
-  const newSolde = type === 'sortie' ? currentSolde - Math.abs(montant) : currentSolde + Math.abs(montant)
-  await Promise.all([
-    supabase.from('treso').update({ solde: newSolde, updated_at: now() }).eq('id', 1),
-    supabase.from('treso_mouvements').insert({
-      id: genId('mv'), type, montant: Math.abs(montant), label, semaine, created_at: now()
-    }),
-  ])
-}
-
-export async function cloturerSemaineTreso(): Promise<void> {
-  const semaine = getSemaine()
-  const { data: t } = await supabase.from('treso').select('solde').eq('id', 1).single()
-  const soldeFinal = t ? Number(t.solde) : 0
-  
-  // Calculer totaux entrées/sorties de la semaine
-  const { data: mouvements } = await supabase
-    .from('treso_mouvements')
-    .select('*')
-    .eq('semaine', semaine)
-  
-  const totalEntrees = (mouvements || [])
-    .filter((m: Record<string, unknown>) => m.type === 'entree')
-    .reduce((s: number, m: Record<string, unknown>) => s + Number(m.montant), 0)
-  const totalSorties = (mouvements || [])
-    .filter((m: Record<string, unknown>) => m.type === 'sortie')
-    .reduce((s: number, m: Record<string, unknown>) => s + Number(m.montant), 0)
-
-  // Archiver la semaine
-  await supabase.from('treso_semaines').upsert({
-    id: genId('tresosem'),
-    semaine,
-    solde_final: soldeFinal,
-    total_entrees: totalEntrees,
-    total_sorties: totalSorties,
-    created_at: now(),
-  })
-
-  // Reset le solde à zéro
-  await Promise.all([
-    supabase.from('treso').update({ solde: 0, updated_at: now() }).eq('id', 1),
-    supabase.from('treso_mouvements').insert({
-      id: genId('mv'), type: 'reset', montant: soldeFinal,
-      label: `Clôture semaine ${semaine} — solde archivé`, semaine, created_at: now()
-    }),
-  ])
-}
-
-export async function resetTresoManuel(label = 'Reset manuel par lead'): Promise<void> {
-  const semaine = getSemaine()
-  const { data: t } = await supabase.from('treso').select('solde').eq('id', 1).single()
-  const soldeFinal = t ? Number(t.solde) : 0
-  await Promise.all([
-    supabase.from('treso').update({ solde: 0, updated_at: now() }).eq('id', 1),
-    supabase.from('treso_mouvements').insert({
-      id: genId('mv'), type: 'reset', montant: soldeFinal,
-      label, semaine, created_at: now()
-    }),
-  ])
-}
-
-// ─── COFFRE ──────────────────────────────────────────────────────────────────
-export async function getCoffre(): Promise<import('@/types').Coffre> {
-  const [{ data: c }, { data: m }] = await Promise.all([
-    supabase.from('coffre').select('*').eq('id', 1).single(),
-    supabase.from('coffre_mouvements').select('*').order('created_at', { ascending: false }).limit(50),
-  ])
-  return {
-    solde: c ? Number(c.solde) : 0,
-    objectif: c ? Number(c.objectif) : 500000,
-    mouvements: (m || []).map((mv: Record<string, unknown>) => ({
-      id: String(mv.id),
-      type: mv.type as import('@/types').TresoMouvement['type'],
-      montant: Number(mv.montant),
-      label: String(mv.label),
-      ref: mv.ref ? String(mv.ref) : undefined,
-      createdAt: String(mv.created_at),
-    })),
-  }
-}
-
-export async function transfererVersCoffre(montant: number, label: string): Promise<void> {
-  // Retirer de la tréso
-  const { data: t } = await supabase.from('treso').select('solde').eq('id', 1).single()
-  const newTreso = (t ? Number(t.solde) : 0) - montant
-  // Ajouter au coffre
-  const { data: cof } = await supabase.from('coffre').select('solde').eq('id', 1).single()
-  const newCoffre = (cof ? Number(cof.solde) : 0) + montant
-  const semaine = getSemaine()
-  await Promise.all([
-    supabase.from('treso').update({ solde: newTreso, updated_at: now() }).eq('id', 1),
-    supabase.from('coffre').update({ solde: newCoffre, updated_at: now() }).eq('id', 1),
-    supabase.from('treso_mouvements').insert({ id: genId('mv'), type: 'transfert_coffre', montant, label: `→ Coffre : ${label}`, semaine, created_at: now() }),
-    supabase.from('coffre_mouvements').insert({ id: genId('mv'), type: 'transfert_coffre', montant, label: `← Tréso : ${label}`, created_at: now() }),
-  ])
-}
-
-export async function transfererDepuisCoffre(montant: number, label: string): Promise<void> {
-  const { data: cof } = await supabase.from('coffre').select('solde').eq('id', 1).single()
-  const newCoffre = (cof ? Number(cof.solde) : 0) - montant
-  const { data: t } = await supabase.from('treso').select('solde').eq('id', 1).single()
-  const newTreso = (t ? Number(t.solde) : 0) + montant
-  const semaine = getSemaine()
-  await Promise.all([
-    supabase.from('coffre').update({ solde: newCoffre, updated_at: now() }).eq('id', 1),
-    supabase.from('treso').update({ solde: newTreso, updated_at: now() }).eq('id', 1),
-    supabase.from('coffre_mouvements').insert({ id: genId('mv'), type: 'transfert_treso', montant, label: `→ Tréso : ${label}`, created_at: now() }),
-    supabase.from('treso_mouvements').insert({ id: genId('mv'), type: 'transfert_treso', montant, label: `← Coffre : ${label}`, semaine, created_at: now() }),
-  ])
-}
-
-export async function ajusterCoffre(montant: number, label: string, type: 'entree' | 'sortie' | 'ajustement'): Promise<void> {
-  const { data: cof } = await supabase.from('coffre').select('solde').eq('id', 1).single()
-  const newSolde = type === 'sortie'
-    ? (cof ? Number(cof.solde) : 0) - Math.abs(montant)
-    : (cof ? Number(cof.solde) : 0) + Math.abs(montant)
-  await Promise.all([
-    supabase.from('coffre').update({ solde: newSolde, updated_at: now() }).eq('id', 1),
-    supabase.from('coffre_mouvements').insert({ id: genId('mv'), type, montant: Math.abs(montant), label, created_at: now() }),
-  ])
-}
-
-export async function setCoffreObjectif(objectif: number): Promise<void> {
-  await supabase.from('coffre').update({ objectif, updated_at: now() }).eq('id', 1)
-}
-
-// Vérifie si la semaine a changé et clôture auto si besoin
-export async function checkResetHebdo(): Promise<void> {
-  const semaineCourante = getSemaine()
-  // Chercher le dernier mouvement de type reset
-  const { data } = await supabase
-    .from('treso_mouvements')
-    .select('semaine')
-    .eq('type', 'reset')
-    .order('created_at', { ascending: false })
-    .limit(1)
-  
-  const dernierReset = data && data.length > 0 ? String((data[0] as Record<string, unknown>).semaine) : null
-  
-  // Si on n'a pas encore reset cette semaine et qu'il y a des mouvements
-  if (dernierReset !== semaineCourante) {
-    const { data: mouvSemaine } = await supabase
-      .from('treso_mouvements')
-      .select('id')
-      .eq('semaine', semaineCourante)
-      .limit(1)
-    
-    // S'il y a des mouvements cette semaine, vérifier si c'est une nouvelle semaine
-    if (!mouvSemaine || mouvSemaine.length === 0) {
-      // Nouvelle semaine détectée, clôturer la précédente
-      const { data: t } = await supabase.from('treso').select('solde').eq('id', 1).single()
-      if (t && Number(t.solde) !== 0) {
-        await cloturerSemaineTreso()
-      }
-    }
-  }
-}
-
-export async function resetTresPur(): Promise<void> {
-  await Promise.all([
-    supabase.from('treso').update({ solde: 0, updated_at: now() }).eq('id', 1),
-    supabase.from('treso_mouvements').delete().neq('id', ''),
-  ])
+                      {/* Formulaire transfert */}
+                      {canGerer && transferId === e.id && (
+                        <div className="mt-4 pt-4 border-t" style={{ borderColor: 'var(--blocc-border)' }}>
+                          <div className="flex items-center gap-2 mb-3">
+                            <ArrowRightLeft size={14} style={{ color: '#a78bfa' }} />
+                            <div className="text-xs font-bold uppercase tracking-wide" style={{ color: '#a78bfa' }}>
+                              Transfert vers un autre entrepôt — neutre pour la tréso
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-[1fr_160px_140px_auto_auto] gap-3">
+                            <div>
+                              <label className="label">Item à transférer</label>
+                              <select className="input" value={transferItemId} onChange={ev => setTransferItemId(ev.target.value)}>
+                                <option value="">-- Choisir --</option>
+                                {e.stocks.map(s => (
+                                  <option key={s.itemId} value={s.itemId}>{s.itemNom} ({formatKg(s.quantite)} dispo)</option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="label">Entrepôt destination</label>
+                              <select className="input" value={transferDestId} onChange={ev => setTransferDestId(ev.target.value)}>
+                                <option value="">-- Choisir --</option>
+                                {entrepots.filter(dest => dest.id !== e.id).map(dest => {
+                                  const stockDest = dest.stocks.reduce((s, st) => s + st.quantite, 0)
+                                  const place = dest.capaciteMax - stockDest
+                                  return <option key={dest.id} value={dest.id}>{dest.nom} ({formatKg(place)} libre)</option>
+                                })}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="label">Quantité (kg)</label>
+                              <input className="input" type="number" min="1"
+                                max={e.stocks.find(s => s.itemId === transferItemId)?.quantite || undefined}
+                                value={transferQty} onChange={ev => setTransferQty(ev.target.value)} />
+                            </div>
+                            <button className="self-end px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-2"
+                              style={{ background: 'rgba(167,139,250,0.15)', color: '#a78bfa', border: '1px solid rgba(167,139,250,0.3)' }}
+                              onClick={() => handleTransfert(e.id)}>
+                              <ArrowRightLeft size={14} /> Transférer
+                            </button>
+                            <button className="btn-ghost self-end" onClick={() => setTransferId(null)}>Annuler</button>
+                          </div>
+                          {transferItemId && transferQty && (
+                            <div className="mt-2 text-xs" style={{ color: '#a78bfa' }}>
+                              Déplacement interne — aucune incidence sur la trésorerie
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    </AppLayout>
+  )
 }
