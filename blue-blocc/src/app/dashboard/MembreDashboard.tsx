@@ -25,7 +25,7 @@ export default function MembreDashboard() {
 
   const load = async () => {
       setLoading(true)
-      const [v, m, e, p, t, s] = await Promise.all([getVentes({ semaine }), getMembers(), getEntrepots(), getParametres(), getTreso(), getSemaines()])
+      const [v, m, e, p, t, s, it] = await Promise.all([getVentes({ semaine }), getMembers(), getEntrepots(), getParametres(), getTreso(), getSemaines(), getItems()])
       setVentes(v); setMembres(m); setItems(it || []); setEntrepots(e); setParams(p); setTreso(t)
       setSemaines(Array.from(new Set([getSemaine(), ...s])).sort().reverse())
       setLoading(false)
