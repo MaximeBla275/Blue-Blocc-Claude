@@ -347,6 +347,7 @@ function TabCompta({ entrepots, items, ventes, semaine, params, load }: any) {
   const [newItemNom, setNewItemNom] = useState('')
   const [newItemPrix, setNewItemPrix] = useState('')
   const [newItemUnite, setNewItemUnite] = useState('kg')
+  const [newItemRequireStock, setNewItemRequireStock] = useState(true)
   const [newItemPrixVente, setNewItemPrixVente] = useState('')
   const [editItemPrixVente, setEditItemPrixVente] = useState('')
   const [rendements, setRendements] = useState<import('@/types').RendementItem[]>([])
@@ -409,7 +410,11 @@ function TabCompta({ entrepots, items, ventes, semaine, params, load }: any) {
               <input className="input" placeholder="Nom (Weed, Coke...)" value={newItemNom} onChange={e => setNewItemNom(e.target.value)} autoFocus />
               <input className="input" type="number" placeholder="Prix achat $" value={newItemPrix} onChange={e => setNewItemPrix(e.target.value)} />
               <input className="input" placeholder="Unité" value={newItemUnite} onChange={e => setNewItemUnite(e.target.value)} />
-              <button className="btn-primary py-2" onClick={async () => { if (!newItemNom || !newItemPrix) return; await createItem(newItemNom.trim(), Number(newItemPrix), newItemUnite); setNewItemNom(''); setNewItemPrix(''); setNewItemUnite('kg'); setNewItemPrixVente(''); setShowNewItem(false); load() }}><Check size={15} /></button>
+              <label className="flex items-center gap-2 text-xs cursor-pointer col-span-full md:col-span-1" style={{ color: 'var(--blocc-muted)' }}>
+                <input type="checkbox" checked={newItemRequireStock} onChange={e => setNewItemRequireStock(e.target.checked)} />
+                Nécessite du stock
+              </label>
+              <button className="btn-primary py-2" onClick={async () => { if (!newItemNom || !newItemPrix) return; const newId = await createItem(newItemNom.trim(), Number(newItemPrix), newItemUnite, newItemRequireStock); void newId; setNewItemNom(''); setNewItemPrix(''); setNewItemUnite('kg'); setNewItemPrixVente(''); setNewItemRequireStock(true); setShowNewItem(false); load() }}><Check size={15} /></button>
               <button className="btn-ghost py-2" onClick={() => setShowNewItem(false)}><X size={15} /></button>
             </div>
           </div>
@@ -427,7 +432,13 @@ function TabCompta({ entrepots, items, ventes, semaine, params, load }: any) {
                 </div>
               ) : (
                 <div className="flex items-center justify-between">
-                  <div><span className="font-semibold text-white text-sm">{item.nom}</span><span className="text-xs ml-3" style={{ color: 'var(--blocc-muted)' }}>Prix réf: {formatMoney(item.prixAchat)}/{item.unite}</span></div>
+                  <div><span className="font-semibold text-white text-sm">{item.nom}</span><span className="text-xs ml-3" style={{ color: 'var(--blocc-muted)' }}>Prix réf: {formatMoney(item.prixAchat)}/{item.unite}</span>
+                    <span className="text-xs px-2 py-0.5 rounded-full ml-2 cursor-pointer" 
+                      style={{ background: item.requireStock ? 'rgba(96,165,250,0.15)' : 'rgba(167,139,250,0.15)', color: item.requireStock ? '#60a5fa' : '#a78bfa' }}
+                      onClick={async () => { await updateItem(item.id, { requireStock: !item.requireStock }); load() }}
+                      title="Cliquer pour changer">
+                      {item.requireStock ? '📦 Stock requis' : '⚡ Sans stock'}
+                    </span></div>
                   <div className="flex gap-2">
                     <button className="p-1.5 rounded" style={{ color: 'var(--blocc-muted)', background: 'rgba(255,255,255,0.05)' }} onClick={() => { setEditItemId(item.id); setEditItemNom(item.nom); setEditItemPrix(String(item.prixAchat)); setEditItemUnite(item.unite) }}><Pencil size={13} /></button>
                     <button className="p-1.5 rounded" style={{ color: '#f87171', background: 'rgba(239,68,68,0.1)' }} onClick={async () => { if (!confirm('Supprimer ?')) return; await deleteItem(item.id); load() }}><Trash2 size={13} /></button>
