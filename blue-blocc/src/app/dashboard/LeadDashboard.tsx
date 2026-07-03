@@ -348,6 +348,7 @@ function TabCompta({ entrepots, items, ventes, semaine, params, load }: any) {
   const [newItemPrix, setNewItemPrix] = useState('')
   const [newItemUnite, setNewItemUnite] = useState('kg')
   const [newItemRequireStock, setNewItemRequireStock] = useState(true)
+  const [newItemOccupePlace, setNewItemOccupePlace] = useState(true)
   const [newItemPrixVente, setNewItemPrixVente] = useState('')
   const [editItemPrixVente, setEditItemPrixVente] = useState('')
   const [rendements, setRendements] = useState<import('@/types').RendementItem[]>([])
@@ -410,11 +411,17 @@ function TabCompta({ entrepots, items, ventes, semaine, params, load }: any) {
               <input className="input" placeholder="Nom (Weed, Coke...)" value={newItemNom} onChange={e => setNewItemNom(e.target.value)} autoFocus />
               <input className="input" type="number" placeholder="Prix achat $" value={newItemPrix} onChange={e => setNewItemPrix(e.target.value)} />
               <input className="input" placeholder="Unité" value={newItemUnite} onChange={e => setNewItemUnite(e.target.value)} />
-              <label className="flex items-center gap-2 text-xs cursor-pointer col-span-full md:col-span-1" style={{ color: 'var(--blocc-muted)' }}>
-                <input type="checkbox" checked={newItemRequireStock} onChange={e => setNewItemRequireStock(e.target.checked)} />
-                Nécessite du stock
-              </label>
-              <button className="btn-primary py-2" onClick={async () => { if (!newItemNom || !newItemPrix) return; const newId = await createItem(newItemNom.trim(), Number(newItemPrix), newItemUnite, newItemRequireStock); void newId; setNewItemNom(''); setNewItemPrix(''); setNewItemUnite('kg'); setNewItemPrixVente(''); setNewItemRequireStock(true); setShowNewItem(false); load() }}><Check size={15} /></button>
+              <div className="flex gap-4 col-span-full">
+                <label className="flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--blocc-muted)' }}>
+                  <input type="checkbox" checked={newItemRequireStock} onChange={e => setNewItemRequireStock(e.target.checked)} />
+                  Nécessite du stock
+                </label>
+                <label className="flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--blocc-muted)' }}>
+                  <input type="checkbox" checked={newItemOccupePlace} onChange={e => setNewItemOccupePlace(e.target.checked)} />
+                  Occupe de la place (capacité)
+                </label>
+              </div>
+              <button className="btn-primary py-2" onClick={async () => { if (!newItemNom || !newItemPrix) return; const newId = await createItem(newItemNom.trim(), Number(newItemPrix), newItemUnite, newItemRequireStock, newItemOccupePlace); void newId; setNewItemNom(''); setNewItemPrix(''); setNewItemUnite('kg'); setNewItemPrixVente(''); setNewItemRequireStock(true); setNewItemOccupePlace(true); setShowNewItem(false); load() }}><Check size={15} /></button>
               <button className="btn-ghost py-2" onClick={() => setShowNewItem(false)}><X size={15} /></button>
             </div>
           </div>
@@ -438,6 +445,12 @@ function TabCompta({ entrepots, items, ventes, semaine, params, load }: any) {
                       onClick={async () => { await updateItem(item.id, { requireStock: !item.requireStock }); load() }}
                       title="Cliquer pour changer">
                       {item.requireStock ? '📦 Stock requis' : '⚡ Sans stock'}
+                    </span>
+                    <span className="text-xs px-2 py-0.5 rounded-full ml-1 cursor-pointer" 
+                      style={{ background: item.occupePlace ? 'rgba(34,197,94,0.12)' : 'rgba(251,191,36,0.12)', color: item.occupePlace ? '#4ade80' : '#fbbf24' }}
+                      onClick={async () => { await updateItem(item.id, { occupePlace: !item.occupePlace }); load() }}
+                      title="Cliquer pour changer">
+                      {item.occupePlace ? '📏 Occupe place' : '🔓 Hors capacité'}
                     </span></div>
                   <div className="flex gap-2">
                     <button className="p-1.5 rounded" style={{ color: 'var(--blocc-muted)', background: 'rgba(255,255,255,0.05)' }} onClick={() => { setEditItemId(item.id); setEditItemNom(item.nom); setEditItemPrix(String(item.prixAchat)); setEditItemUnite(item.unite) }}><Pencil size={13} /></button>
