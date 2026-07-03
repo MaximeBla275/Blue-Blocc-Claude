@@ -86,7 +86,7 @@ export default function VentesPage() {
     setError('')
     const qty = Number(quantite)
     if (qty <= 0) { setError('Quantité invalide'); return }
-    if (!stockDispo || stockDispo.prixAchatUnitaire <= 0) { setError("Aucun stock disponible. Recharge d'abord l'entrepôt."); return }
+    if (selectedItem?.requireStock !== false && (!stockDispo || stockDispo.prixAchatUnitaire <= 0)) { setError("Aucun stock disponible. Recharge d'abord l'entrepôt."); return }
     if (stockDispo.quantite < qty) { setError(`Stock insuffisant : ${formatKg(stockDispo.quantite)} disponibles`); return }
 
     const item = items.find(i => i.id === selectedItemId)
@@ -245,7 +245,16 @@ export default function VentesPage() {
                     {items.map(i => <option key={i.id} value={i.id}>{i.nom}</option>)}
                   </select>
                 </div>
-                {stockDispo !== null && selectedItemId && (
+                {selectedItemId && (() => {
+                  const item = items.find(i => i.id === selectedItemId)
+                  if (item?.requireStock === false) return (
+                    <div className="rounded-lg px-4 py-3" style={{ background: 'rgba(167,139,250,0.08)', border: '1px solid rgba(167,139,250,0.2)' }}>
+                      <div className="text-xs font-semibold" style={{ color: '#a78bfa' }}>⚡ Item sans stock — pas de vérification d'entrepôt</div>
+                    </div>
+                  )
+                  return null
+                })()}
+                {stockDispo !== null && selectedItemId && items.find(i => i.id === selectedItemId)?.requireStock !== false && (
                   <div className="rounded-lg px-4 py-3" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--blocc-border)' }}>
                     <div className="text-xs" style={{ color: 'var(--blocc-muted)' }}>Stock dispo</div>
                     <div className="text-sm font-bold text-white">{formatKg(stockDispo.quantite)}</div>
@@ -258,7 +267,7 @@ export default function VentesPage() {
               </div>
 
               <div>
-                <label className="label">Quantité ({selectedItem?.unite || 'kg'})</label>
+                <label className="label">{selectedItem?.requireStock === false ? 'Valeur ($)' : `Quantité (${selectedItem?.unite || 'kg'})`}</label>
                 <input className="input" type="number" min="1" placeholder="ex: 50" value={quantite}
                   onChange={ev => handleQuantiteChange(ev.target.value)} required />
               </div>
