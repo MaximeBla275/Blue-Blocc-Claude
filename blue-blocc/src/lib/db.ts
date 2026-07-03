@@ -62,6 +62,7 @@ function mapItem(row: Record<string, unknown>): Item {
     prixAchat: Number(row.prix_achat),
     prixVenteMoyen: Number(row.prix_vente_moyen),
     unite: String(row.unite),
+    requireStock: row.require_stock !== false && row.require_stock !== 0,
     createdAt: String(row.created_at),
   }
 }
@@ -241,16 +242,17 @@ export async function getItems(): Promise<Item[]> {
   return (data || []).map(r => mapItem(r as Record<string, unknown>))
 }
 
-export async function createItem(nom: string, prixAchat: number, unite: string): Promise<void> {
-  await supabase.from('items').insert({ id: genId('item'), nom: nom.trim(), prix_achat: prixAchat, prix_vente_moyen: 0, unite: unite || 'kg' })
+export async function createItem(nom: string, prixAchat: number, unite: string, requireStock = true): Promise<void> {
+  await supabase.from('items').insert({ id: genId('item'), nom: nom.trim(), prix_achat: prixAchat, prix_vente_moyen: 0, unite: unite || 'kg', require_stock: requireStock })
 }
 
-export async function updateItem(itemId: string, data: Partial<Pick<Item, 'nom' | 'prixAchat' | 'prixVenteMoyen' | 'unite'>>): Promise<void> {
+export async function updateItem(itemId: string, data: Partial<Pick<Item, 'nom' | 'prixAchat' | 'prixVenteMoyen' | 'unite' | 'requireStock'>>): Promise<void> {
   const updates: Record<string, unknown> = {}
   if (data.nom !== undefined) updates.nom = data.nom
   if (data.prixAchat !== undefined) updates.prix_achat = data.prixAchat
   if (data.prixVenteMoyen !== undefined) updates.prix_vente_moyen = data.prixVenteMoyen
   if (data.unite !== undefined) updates.unite = data.unite
+  if (data.requireStock !== undefined) updates.require_stock = data.requireStock
   await supabase.from('items').update(updates).eq('id', itemId)
 }
 
@@ -386,23 +388,25 @@ export async function getSemaines(): Promise<string[]> {
   return semaines
 }
 
-export async function addVente(vente: Omit<Vente, 'id' | 'semaine' | 'createdAt'>): Promise<void> {
+export async function addVente(vente: Omit<Vente, 'id' | 'semaine' | 'createdAt'> & { requireStock?: boolean }): Promise<void> {
   const semaine = getSemaine()
   const id = genId('vente')
-  // Déduire stock
-  const { data: stocks } = await supabase.from('stocks').select('*').eq('item_id', vente.itemId).order('quantite', { ascending: false })
-  if (stocks && stocks.length > 0) {
-    let remaining = vente.quantite
-    for (const s of stocks as Record<string, unknown>[]) {
-      if (remaining <= 0) break
-      const qty = Math.min(Number(s.quantite), remaining)
-      const newQty = Number(s.quantite) - qty
-      if (newQty <= 0) {
-        await supabase.from('stocks').delete().eq('entrepot_id', s.entrepot_id).eq('item_id', vente.itemId)
-      } else {
-        await supabase.from('stocks').update({ quantite: newQty }).eq('entrepot_id', s.entrepot_id).eq('item_id', vente.itemId)
+  // Déduire stock seulement si l'item le requiert
+  if (vente.requireStock !== false) {
+    const { data: stocks } = await supabase.from('stocks').select('*').eq('item_id', vente.itemId).order('quantite', { ascending: false })
+    if (stocks && stocks.length > 0) {
+      let remaining = vente.quantite
+      for (const s of stocks as Record<string, unknown>[]) {
+        if (remaining <= 0) break
+        const qty = Math.min(Number(s.quantite), remaining)
+        const newQty = Number(s.quantite) - qty
+        if (newQty <= 0) {
+          await supabase.from('stocks').delete().eq('entrepot_id', s.entrepot_id).eq('item_id', vente.itemId)
+        } else {
+          await supabase.from('stocks').update({ quantite: newQty }).eq('entrepot_id', s.entrepot_id).eq('item_id', vente.itemId)
+        }
+        remaining -= qty
       }
-      remaining -= qty
     }
   }
   await supabase.from('ventes').insert({
