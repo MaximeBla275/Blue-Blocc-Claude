@@ -63,6 +63,7 @@ function mapItem(row: Record<string, unknown>): Item {
     prixVenteMoyen: Number(row.prix_vente_moyen),
     unite: String(row.unite),
     requireStock: row.require_stock !== false && row.require_stock !== 0,
+    occupePlace: row.occupe_place !== false && row.occupe_place !== 0,
     createdAt: String(row.created_at),
   }
 }
@@ -242,17 +243,18 @@ export async function getItems(): Promise<Item[]> {
   return (data || []).map(r => mapItem(r as Record<string, unknown>))
 }
 
-export async function createItem(nom: string, prixAchat: number, unite: string, requireStock = true): Promise<void> {
-  await supabase.from('items').insert({ id: genId('item'), nom: nom.trim(), prix_achat: prixAchat, prix_vente_moyen: 0, unite: unite || 'kg', require_stock: requireStock })
+export async function createItem(nom: string, prixAchat: number, unite: string, requireStock = true, occupePlace = true): Promise<void> {
+  await supabase.from('items').insert({ id: genId('item'), nom: nom.trim(), prix_achat: prixAchat, prix_vente_moyen: 0, unite: unite || 'kg', require_stock: requireStock, occupe_place: occupePlace })
 }
 
-export async function updateItem(itemId: string, data: Partial<Pick<Item, 'nom' | 'prixAchat' | 'prixVenteMoyen' | 'unite' | 'requireStock'>>): Promise<void> {
+export async function updateItem(itemId: string, data: Partial<Pick<Item, 'nom' | 'prixAchat' | 'prixVenteMoyen' | 'unite' | 'requireStock' | 'occupePlace'>>): Promise<void> {
   const updates: Record<string, unknown> = {}
   if (data.nom !== undefined) updates.nom = data.nom
   if (data.prixAchat !== undefined) updates.prix_achat = data.prixAchat
   if (data.prixVenteMoyen !== undefined) updates.prix_vente_moyen = data.prixVenteMoyen
   if (data.unite !== undefined) updates.unite = data.unite
   if (data.requireStock !== undefined) updates.require_stock = data.requireStock
+  if (data.occupePlace !== undefined) updates.occupe_place = data.occupePlace
   await supabase.from('items').update(updates).eq('id', itemId)
 }
 
@@ -307,14 +309,19 @@ export async function getEntrepots(): Promise<Entrepot[]> {
     supabase.from('entrepots').select('*').order('created_at'),
     supabase.from('stocks').select('*'),
   ])
+  // Récupérer les items pour savoir lesquels occupent de la place
+  const { data: itemsData } = await supabase.from('items').select('id, occupe_place')
+  const itemPlaceMap = new Map((itemsData || []).map((i: Record<string, unknown>) => [String(i.id), i.occupe_place !== false && i.occupe_place !== 0]))
+
   return (entrepots || []).map(e => {
     const eStocks = (stocks || [])
       .filter((s: Record<string, unknown>) => s.entrepot_id === e.id)
-      .map((s: Record<string, unknown>): StockItem => ({
+      .map((s: Record<string, unknown>): StockItem & { occupePlace: boolean } => ({
         itemId: String(s.item_id),
         itemNom: String(s.item_nom),
         quantite: Number(s.quantite),
         prixAchatUnitaire: Number(s.prix_achat_unitaire),
+        occupePlace: itemPlaceMap.get(String(s.item_id)) ?? true,
       }))
     return mapEntrepot(e as Record<string, unknown>, eStocks)
   })
