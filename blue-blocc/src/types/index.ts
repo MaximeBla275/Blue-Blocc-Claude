@@ -48,6 +48,7 @@ export interface Item {
   unite: string
   requireStock: boolean
   occupePlace: boolean
+  compteQuota: boolean
   createdAt: string
 }
 
