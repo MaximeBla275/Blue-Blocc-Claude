@@ -13,6 +13,7 @@ export type Permission =
   | 'gerer_payes'
   | 'voir_coffre'
   | 'modifier_treso'
+  | 'supprimer_ventes'
 
 export interface CustomRole {
   id: string
