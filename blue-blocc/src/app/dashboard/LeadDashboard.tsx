@@ -11,7 +11,7 @@ import {
   getItems, createItem, updateItem, deleteItem, updateItemPrixVente, getRendements, nettoyerHistorique,
   createEntrepot, updateEntrepot, rechargerEntrepot, deleteEntrepot, resetTreso, checkResetHebdo, resetTresoManuel, resetTresPur, getCoffre
 } from '@/lib/db'
-import { Vente, Member, Entrepot, Parametres, Treso, Item, DemandeStock } from '@/types'
+import { Vente, Member, Entrepot, Parametres, Treso, Coffre, Item, DemandeStock } from '@/types'
 import { formatMoney, formatKg, getSemaine, calculerSalaire, getRoleDisplay } from '@/lib/utils'
 import {
   ChevronLeft, ChevronRight, TrendingUp, TrendingDown, Package,
