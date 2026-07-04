@@ -222,6 +222,7 @@ function TabGlobal({ tresoSolde, tresoObjectif, tresoPct, totalVendu, totalCashS
           <div>
             <div className="text-4xl font-black" style={{ color: tresoSolde >= 0 ? '#4ade80' : '#f87171' }}>{formatMoney(tresoSolde)}</div>
             <div className="text-sm mt-1" style={{ color: 'var(--blocc-muted)' }}>objectif : {formatMoney(tresoObjectif)}</div>
+            <div className="text-xs mt-1" style={{ color: 'var(--blocc-muted)' }}>Progression vers objectif : <strong style={{ color: '#4ade80' }}>{formatMoney(totalCombine)}</strong></div>
           </div>
           <div className="text-right">
             <div className="text-3xl font-black" style={{ color: tresoPct >= 100 ? '#4ade80' : '#60a5fa' }}>{Math.round(tresoPct)}%</div>
