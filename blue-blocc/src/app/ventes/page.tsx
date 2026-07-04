@@ -4,10 +4,10 @@ import React, { useEffect, useState } from 'react'
 import AppLayout from '@/components/layout/AppLayout'
 import { useAuth } from '@/lib/auth-context'
 import { useRealtime } from '@/lib/useRealtime'
-import { getVentes, addVente, getItems, getStockDisponible, getSemaines, getRendements } from '@/lib/db'
+import { getVentes, addVente, getItems, getStockDisponible, getSemaines, getRendements, supprimerVente } from '@/lib/db'
 import { Vente, Item, RendementItem } from '@/types'
 import { formatMoney, formatKg, getSemaine } from '@/lib/utils'
-import { Plus, AlertTriangle, TrendingUp, TrendingDown, ChevronLeft, ChevronRight, BarChart2 } from 'lucide-react'
+import { Plus, AlertTriangle, TrendingUp, TrendingDown, ChevronLeft, ChevronRight, BarChart2, Trash2 } from 'lucide-react'
 
 export default function VentesPage() {
   const { profile, isLead, hasPermission } = useAuth()
