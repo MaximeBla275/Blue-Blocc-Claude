@@ -43,9 +43,9 @@ export default function LeadDashboard() {
     // Nettoyage auto de l'historique (lead seulement)
     nettoyerHistorique().catch(() => {})
     checkResetHebdo().catch(() => {})
-    const [v, m, e, p, t, d, i, s] = await Promise.all([
+    const [v, m, e, p, t, d, i, s, cof] = await Promise.all([
       getVentes({ semaine }), getMembers(), getEntrepots(), getParametres(),
-      getTreso(), getDemandes({ statut: 'en_attente' }), getItems(), getSemaines()
+      getTreso(), getDemandes({ statut: 'en_attente' }), getItems(), getCoffre(), getSemaines()
     ])
     setVentes(v); setMembres(m); setEntrepots(e); setParams(p)
     setTreso(t); setCoffre(cof); setDemandes(d); setItems(i)
