@@ -376,6 +376,17 @@ export default function VentesPage() {
                       )}
                     </div>
                   </div>
+                  {(isAdmin || hasPermission('supprimer_ventes')) && (
+                    <button className="p-2 rounded-lg flex-shrink-0" style={{ color: '#f87171', background: 'rgba(239,68,68,0.1)' }}
+                      title="Annuler cette vente"
+                      onClick={async () => {
+                        if (!confirm(`Annuler la vente de ${v.quantite} ${v.itemNom} par ${v.membrePseudo} ?`)) return
+                        await supprimerVente(v.id)
+                        await load()
+                      }}>
+                      <Trash2 size={14} />
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
