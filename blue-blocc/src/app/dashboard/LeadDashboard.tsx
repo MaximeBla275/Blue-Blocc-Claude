@@ -45,7 +45,7 @@ export default function LeadDashboard() {
     checkResetHebdo().catch(() => {})
     const [v, m, e, p, t, d, i, s, cof] = await Promise.all([
       getVentes({ semaine }), getMembers(), getEntrepots(), getParametres(),
-      getTreso(), getDemandes({ statut: 'en_attente' }), getItems(), getCoffre(), getSemaines()
+      getTreso(), getDemandes({ statut: 'en_attente' }), getItems(), getSemaines(), getCoffre()
     ])
     setVentes(v); setMembres(m); setEntrepots(e); setParams(p)
     setTreso(t); setCoffre(cof); setDemandes(d); setItems(i)
