@@ -5,8 +5,8 @@ import { useEffect, useMemo, useState } from 'react'
 import AppLayout from '@/components/layout/AppLayout'
 import { useAuth } from '@/lib/auth-context'
 import { useRealtime } from '@/lib/useRealtime'
-import { getVentes, getMembers, getEntrepots, getParametres, getTreso, getSemaines, getItems } from '@/lib/db'
-import { Vente, Member, Entrepot, Parametres, Treso } from '@/types'
+import { getVentes, getMembers, getEntrepots, getParametres, getTreso, getSemaines } from '@/lib/db'
+import { Vente, Member, Entrepot, Parametres, Treso, Coffre } from '@/types'
 import { Item } from '@/types'
 import { formatMoney, formatKg, getSemaine, calculerSalaire, getRoleDisplay } from '@/lib/utils'
 import { ChevronLeft, ChevronRight, CheckCircle, Package } from 'lucide-react'
@@ -19,14 +19,15 @@ export default function MembreDashboard() {
   const [entrepots, setEntrepots] = useState<Entrepot[]>([])
   const [params, setParams] = useState<Parametres | null>(null)
   const [treso, setTreso] = useState<Treso | null>(null)
+  const [coffre, setCoffre] = useState<Coffre | null>(null)
   const [semaines, setSemaines] = useState<string[]>([])
   const [semaine, setSemaine] = useState(getSemaine())
   const [loading, setLoading] = useState(true)
 
   const load = async () => {
       setLoading(true)
-      const [v, m, e, p, t, s, it] = await Promise.all([getVentes({ semaine }), getMembers(), getEntrepots(), getParametres(), getTreso(), getSemaines(), getItems()])
-      setVentes(v); setMembres(m); setItems(it || []); setEntrepots(e); setParams(p); setTreso(t)
+      const [v, m, e, p, t, s, it, cof] = await Promise.all([getVentes({ semaine }), getMembers(), getEntrepots(), getParametres(), getTreso(), getSemaines(), getItems(), getCoffre()])
+      setVentes(v); setMembres(m); setItems(it || []); setEntrepots(e); setParams(p); setTreso(t); setCoffre(cof)
       setSemaines(Array.from(new Set([getSemaine(), ...s])).sort().reverse())
       setLoading(false)
   }
@@ -105,7 +106,10 @@ export default function MembreDashboard() {
                   <div className="flex items-end justify-between mb-2">
                     <div>
                       <div className="text-xs uppercase tracking-wide mb-1" style={{ color: 'var(--blocc-muted)' }}>Trésorerie</div>
-                      <div className="text-2xl font-black" style={{ color: tresoPct >= 100 ? '#4ade80' : '#4ade80' }}>{formatMoney(tresoSolde)}</div>
+                      <div className="text-2xl font-black" style={{ color: '#4ade80' }}>{formatMoney(tresoSolde)}</div>
+                      <div className="text-xs mt-1" style={{ color: 'var(--blocc-muted)' }}>
+                        Progression vers objectif : <strong style={{ color: '#4ade80' }}>{formatMoney(totalCombine)}</strong>
+                      </div>
                     </div>
                     <div className="text-right">
                       <div className="text-lg font-black" style={{ color: tresoPct >= 100 ? '#4ade80' : '#60a5fa' }}>{Math.round(tresoPct)}%</div>
