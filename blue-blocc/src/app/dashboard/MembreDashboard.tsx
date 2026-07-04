@@ -69,12 +69,14 @@ export default function MembreDashboard() {
   const semaineIdx = semaines.indexOf(semaine)
   const tresoObjectif = params?.tresoObjectif || 1500000
   const tresoSolde = treso?.solde || 0
+  const coffreSolde = coffre?.solde || 0
+const totalCombine = tresoSolde + coffreSolde
   // Classement trié par kg pour la vue globale membre
   const classementVentes = useMemo(() => {
     return [...statsMembres].sort((a, b) => b.kg - a.kg)
   }, [statsMembres])
 
-  const tresoPct = Math.min(100, (tresoSolde / tresoObjectif) * 100)
+  const tresoPct = Math.min(100, (totalCombine / tresoObjectif) * 100)
   const objectifGlobal = params?.objectifGlobal || 3000
   const progressGlobal = Math.min(100, (totalVendu / objectifGlobal) * 100)
 
