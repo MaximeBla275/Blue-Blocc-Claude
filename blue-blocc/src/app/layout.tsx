@@ -14,9 +14,7 @@ const barlowCondensed = Barlow_Condensed({
 export const metadata: Metadata = {
   title: 'Rollin Blues Manager',
   description: 'Outil de gestion interne',
-  icons: {
-    icon: '../../public/logo.png',
-  },
+  
 }
 
 export default function RootLayout({
