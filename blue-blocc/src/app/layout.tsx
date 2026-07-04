@@ -15,7 +15,7 @@ export const metadata: Metadata = {
   title: 'Rollin Blues Manager',
   description: 'Outil de gestion interne',
   icons: {
-    icon: '/logo.png',
+    icon: '../../public/logo.png',
   },
 }
 
