@@ -9,7 +9,7 @@ import {
   getVentes, getMembers, getEntrepots, getParametres, getTreso, getDemandes, getSemaines,
   setParametres, createMember, updateMemberRole, updateMemberPassword, deleteMember,
   getItems, createItem, updateItem, deleteItem, updateItemPrixVente, getRendements, nettoyerHistorique,
-  createEntrepot, updateEntrepot, rechargerEntrepot, deleteEntrepot, resetTreso, checkResetHebdo, resetTresoManuel, resetTresPur
+  createEntrepot, updateEntrepot, rechargerEntrepot, deleteEntrepot, resetTreso, checkResetHebdo, resetTresoManuel, resetTresPur, getCoffre
 } from '@/lib/db'
 import { Vente, Member, Entrepot, Parametres, Treso, Item, DemandeStock } from '@/types'
 import { formatMoney, formatKg, getSemaine, calculerSalaire, getRoleDisplay } from '@/lib/utils'
@@ -34,6 +34,7 @@ export default function LeadDashboard() {
   const [entrepots, setEntrepots] = useState<Entrepot[]>([])
   const [params, setParams] = useState<Parametres | null>(null)
   const [treso, setTreso] = useState<Treso | null>(null)
+  const [coffre, setCoffre] = useState<Coffre | null>(null)
   const [demandes, setDemandes] = useState<DemandeStock[]>([])
   const [items, setItems] = useState<Item[]>([])
 
@@ -47,7 +48,7 @@ export default function LeadDashboard() {
       getTreso(), getDemandes({ statut: 'en_attente' }), getItems(), getSemaines()
     ])
     setVentes(v); setMembres(m); setEntrepots(e); setParams(p)
-    setTreso(t); setDemandes(d); setItems(i)
+    setTreso(t); setCoffre(cof); setDemandes(d); setItems(i)
     setSemaines(Array.from(new Set([getSemaine(), ...s])).sort().reverse())
     setLoading(false)
   }
@@ -99,8 +100,10 @@ export default function LeadDashboard() {
 
   const semaineIdx = semaines.indexOf(semaine)
   const tresoSolde = treso?.solde || 0
+  const coffreSolde = coffre?.solde || 0
+  const totalCombine = tresoSolde + coffreSolde
   const tresoObjectif = params?.tresoObjectif || 1500000
-  const tresoPct = Math.min(100, (tresoSolde / tresoObjectif) * 100)
+  const tresoPct = Math.min(100, (totalCombine / tresoObjectif) * 100)
   const progressGlobal = params ? Math.min(100, (totalVendu / params.objectifGlobal) * 100) : 0
 
   const tabs: { id: Tab; label: string }[] = [
@@ -154,7 +157,7 @@ export default function LeadDashboard() {
           <div className="flex items-center justify-center h-40"><div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" /></div>
         ) : (
           <>
-            {tab === 'global' && <TabGlobal {...{ tresoSolde, tresoObjectif, tresoPct, totalVendu, totalCashSale, totalBenefSale, totalCouts, totalPertes, stockTotal, capaciteTotale, progressGlobal, params, statsMembres: classementVentes, semaine, treso, customRoles }} />}
+            {tab === 'global' && <TabGlobal {...{ tresoSolde, tresoObjectif, tresoPct, totalVendu, totalCashSale, totalBenefSale, totalCouts, totalPertes, stockTotal, capaciteTotale, progressGlobal, params, statsMembres: classementVentes, semaine, treso, customRoles, coffreSolde, totalCombine }} />}
             {tab === 'compta' && <TabCompta {...{ entrepots, items, ventes, semaine, params, load }} />}
             {tab === 'membres' && <TabMembres {...{ membres, statsMembres, params, semaine, load, customRoles }} />}
             {tab === 'payes' && <TabPayes {...{ statsMembres, params, load }} />}
@@ -166,7 +169,7 @@ export default function LeadDashboard() {
 }
 
 // ─── TAB GLOBAL ──────────────────────────────────────────────────────────────
-function TabGlobal({ tresoSolde, tresoObjectif, tresoPct, totalVendu, totalCashSale, totalBenefSale, totalCouts, totalPertes, stockTotal, capaciteTotale, progressGlobal, params, statsMembres, semaine, treso, customRoles }: any) {
+function TabGlobal({ tresoSolde, tresoObjectif, tresoPct, totalVendu, totalCashSale, totalBenefSale, totalCouts, totalPertes, stockTotal, capaciteTotale, progressGlobal, params, statsMembres, semaine, treso, customRoles, coffreSolde, totalCombine }: any) {
   const [editTreso, setEditTreso] = useState(false)
   const [capitalInput, setCapitalInput] = useState('')
   const [objectifInput, setObjectifInput] = useState('')
