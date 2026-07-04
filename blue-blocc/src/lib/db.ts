@@ -24,6 +24,7 @@ export const ALL_PERMISSIONS: { id: Permission; label: string; desc: string }[] 
   { id: 'gerer_roles', label: 'Gérer les rôles', desc: 'Créer/modifier les rôles personnalisés' },
   { id: 'voir_coffre', label: 'Voir le coffre', desc: 'Accès à la page coffre et transferts' },
   { id: 'modifier_treso', label: 'Modifier la tréso', desc: 'Ajuster manuellement le solde de la tréso' },
+  { id: 'supprimer_ventes', label: 'Supprimer des ventes', desc: 'Annuler une vente et revenir en arrière' },
 ]
 
 const ALL_PERMS: Permission[] = ALL_PERMISSIONS.map(p => p.id) as Permission[]
@@ -728,4 +729,52 @@ export async function resetTresPur(): Promise<void> {
     supabase.from('treso').update({ solde: 0, updated_at: now() }).eq('id', 1),
     supabase.from('treso_mouvements').delete().neq('id', ''),
   ])
+}
+
+export async function supprimerVente(venteId: string): Promise<void> {
+  const { data: vente } = await supabase.from('ventes').select('*').eq('id', venteId).single()
+  if (!vente) return
+  const v = vente as Record<string, unknown>
+
+  // Remettre le stock si l'item le requiert
+  if (v.type === 'normale') {
+    const { data: item } = await supabase.from('items').select('require_stock').eq('id', String(v.item_id)).single()
+    if (item && (item as Record<string, unknown>).require_stock !== false) {
+      // Remettre dans le premier entrepôt disponible
+      const { data: entrepots } = await supabase.from('entrepots').select('id').limit(1)
+      if (entrepots && entrepots.length > 0) {
+        const entrepotId = String((entrepots[0] as Record<string, unknown>).id)
+        const { data: existing } = await supabase.from('stocks')
+          .select('*').eq('entrepot_id', entrepotId).eq('item_id', String(v.item_id)).single()
+        if (existing) {
+          await supabase.from('stocks').update({
+            quantite: Number((existing as Record<string, unknown>).quantite) + Number(v.quantite)
+          }).eq('entrepot_id', entrepotId).eq('item_id', String(v.item_id))
+        } else {
+          await supabase.from('stocks').insert({
+            id: genId('stock'), entrepot_id: entrepotId,
+            item_id: String(v.item_id), item_nom: String(v.item_nom),
+            quantite: Number(v.quantite), prix_achat_unitaire: Number(v.prix_achat_unitaire),
+          })
+        }
+      }
+    }
+
+    // Déduire le cashSale de la tréso
+    if (Number(v.cash_sale) > 0) {
+      const { data: t } = await supabase.from('treso').select('solde').eq('id', 1).single()
+      const newSolde = (t ? Number(t.solde) : 0) - Number(v.cash_sale)
+      await Promise.all([
+        supabase.from('treso').update({ solde: newSolde, updated_at: now() }).eq('id', 1),
+        supabase.from('treso_mouvements').insert({
+          id: genId('mv'), type: 'sortie', montant: Number(v.cash_sale),
+          label: `Annulation vente ${String(v.item_nom)} — ${String(v.membre_pseudo)}`,
+          semaine: String(v.semaine), created_at: now()
+        }),
+      ])
+    }
+  }
+
+  // Supprimer la vente
+  await supabase.from('ventes').delete().eq('id', venteId)
 }
