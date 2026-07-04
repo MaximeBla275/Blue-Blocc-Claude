@@ -1,198 +1,215 @@
 'use client'
 
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import AppLayout from '@/components/layout/AppLayout'
 import { useAuth } from '@/lib/auth-context'
 import { useRealtime } from '@/lib/useRealtime'
-import { getMembers, getVentes, getParametres, getCustomRoles, updateMemberRole, updateMemberPassword, deleteMember, createMember, createCustomRole, updateCustomRole, deleteCustomRole, ALL_PERMISSIONS } from '@/lib/db'
-import { Member, Parametres, CustomRole, Permission, Vente } from '@/types'
-import { formatKg, formatMoney, getSemaine, calculerSalaire, getRoleDisplay } from '@/lib/utils'
-import { Pencil, Trash2, Plus, Check, X, Shield } from 'lucide-react'
+import { getVentes, addVente, getItems, getStockDisponible, getSemaines, getRendements, supprimerVente } from '@/lib/db'
+import { Vente, Item, RendementItem } from '@/types'
+import { formatMoney, formatKg, getSemaine } from '@/lib/utils'
+import { Plus, AlertTriangle, TrendingUp, TrendingDown, ChevronLeft, ChevronRight, BarChart2, Trash2 } from 'lucide-react'
 
-export default function MembresPage() {
+export default function VentesPage() {
   const { profile, isLead, hasPermission } = useAuth()
-  const [membres, setMembres] = useState<Member[]>([])
   const [ventes, setVentes] = useState<Vente[]>([])
-  const [params, setParams] = useState<Parametres | null>(null)
-  const [customRoles, setCustomRoles] = useState<CustomRole[]>([])
+  const [items, setItems] = useState<Item[]>([])
+  const [rendements, setRendements] = useState<RendementItem[]>([])
+  const [semaines, setSemaines] = useState<string[]>([])
+  const [semaine, setSemaine] = useState(getSemaine())
   const [loading, setLoading] = useState(true)
+  const [showForm, setShowForm] = useState(false)
+  const [showRendements, setShowRendements] = useState(false)
 
-  const [showCreate, setShowCreate] = useState(false)
-  const [newPseudo, setNewPseudo] = useState('')
-  const [newRole, setNewRole] = useState('membre')
-  const [newCustomRoleId, setNewCustomRoleId] = useState('')
-  const [newPwd, setNewPwd] = useState('')
-  const [editMemberId, setEditMemberId] = useState<string | null>(null)
-  const [editRole, setEditRole] = useState('')
-  const [editCustomRoleId, setEditCustomRoleId] = useState('')
-  const [editPwdId, setEditPwdId] = useState<string | null>(null)
-  const [newPwdValue, setNewPwdValue] = useState('')
+  const [formType, setFormType] = useState<'normale' | 'nulle'>('normale')
+  const [selectedItemId, setSelectedItemId] = useState('')
+  const [quantite, setQuantite] = useState('')
+  const [cashSale, setCashSale] = useState('')
+  const [cashManual, setCashManual] = useState(false)
+  const [stockDispo, setStockDispo] = useState<{ quantite: number; prixAchatUnitaire: number } | null>(null)
+  const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
 
-  const [showRoles, setShowRoles] = useState(false)
-  const [showCreateRole, setShowCreateRole] = useState(false)
-  const [newRoleNom, setNewRoleNom] = useState('')
-  const [newRoleCouleur, setNewRoleCouleur] = useState('#a78bfa')
-  const [newRolePerms, setNewRolePerms] = useState<Permission[]>(['faire_ventes', 'faire_demandes', 'voir_membres', 'voir_rendements'])
-  const [editRoleId, setEditRoleId] = useState<string | null>(null)
-  const [editRoleNom, setEditRoleNom] = useState('')
-  const [editRoleCouleur, setEditRoleCouleur] = useState('')
-  const [editRolePerms, setEditRolePerms] = useState<Permission[]>([])
-
-  const semaine = getSemaine()
+  const isAdmin = isLead || hasPermission('voir_dashboard_lead')
 
   const load = async () => {
-    const [m, v, p, r] = await Promise.all([getMembers(), getVentes({ semaine }), getParametres(), getCustomRoles()])
-    setMembres(m); setVentes(v); setParams(p); setCustomRoles(r)
+    setLoading(true)
+    const [v, i, s, r] = await Promise.all([
+      isAdmin ? getVentes({ semaine }) : getVentes({ membreId: profile?.uid, semaine }),
+      getItems(), getSemaines(), getRendements(),
+    ])
+    setVentes(v); setItems(i); setRendements(r)
+    setSemaines(Array.from(new Set([getSemaine(), ...s])).sort().reverse())
+    if (i.length > 0 && !selectedItemId) {
+      setSelectedItemId(i[0].id)
+      const dispo = await getStockDisponible(i[0].id)
+      setStockDispo(dispo)
+    }
     setLoading(false)
   }
 
-  useEffect(() => { if (profile) load() }, [profile])
+  useEffect(() => { if (profile) load() }, [profile, semaine])
+
+  const handleItemChange = async (itemId: string) => {
+    setSelectedItemId(itemId)
+    setCashManual(false)
+    if (itemId) {
+      const item = items.find(i => i.id === itemId)
+      if (item?.requireStock !== false) {
+        const dispo = await getStockDisponible(itemId)
+        setStockDispo(dispo)
+      } else {
+        setStockDispo(null) // pas de stock requis
+      }
+      // Pre-fill cashSale if quantity already entered
+      if (quantite) {
+        const item = items.find(i => i.id === itemId)
+        if (item?.prixVenteMoyen) setCashSale(String(Math.round(Number(quantite) * item.prixVenteMoyen)))
+      }
+    }
+  }
+
+  const handleQuantiteChange = (val: string) => {
+    setQuantite(val)
+    if (!cashManual && val) {
+      const item = items.find(i => i.id === selectedItemId)
+      if (item?.prixVenteMoyen && Number(val) > 0) {
+        setCashSale(String(Math.round(Number(val) * item.prixVenteMoyen)))
+      } else {
+        setCashSale('')
+      }
+    }
+  }
+
+  const handleSubmit = async (ev: React.FormEvent) => {
+    ev.preventDefault()
+    if (!profile || !selectedItemId) return
+    setError('')
+    const qty = Number(quantite)
+    if (qty <= 0) { setError('Quantité invalide'); return }
+    if (selectedItem?.requireStock !== false && (!stockDispo || stockDispo.prixAchatUnitaire <= 0)) { setError("Aucun stock disponible. Recharge d'abord l'entrepôt."); return }
+    if (selectedItem?.requireStock !== false && stockDispo && stockDispo.quantite < qty) { setError(`Stock insuffisant : ${formatKg(stockDispo.quantite)} disponibles`); return }
+
+    const item = selectedItem
+    const prixAchat = stockDispo?.prixAchatUnitaire ?? 0
+    const coutAchat = qty * prixAchat
+    setSubmitting(true)
+
+    if (formType === 'normale') {
+      const cash = Number(cashSale)
+      if (cash <= 0) { setError('Ventes encaissées invalide'); setSubmitting(false); return }
+      await addVente({ requireStock: selectedItem?.requireStock !== false, membreId: profile.uid, membrePseudo: profile.pseudo, itemId: selectedItemId, itemNom: item?.nom || selectedItemId, quantite: qty, cashSale: cash, prixAchatUnitaire: prixAchat, coutAchat, benefSale: cash - coutAchat, type: 'normale' })
+    } else {
+      await addVente({ requireStock: selectedItem?.requireStock !== false, membreId: profile.uid, membrePseudo: profile.pseudo, itemId: selectedItemId, itemNom: item?.nom || selectedItemId, quantite: qty, cashSale: 0, prixAchatUnitaire: prixAchat, coutAchat, benefSale: -coutAchat, type: 'nulle' })
+    }
+
+    setQuantite(''); setCashSale(''); setCashManual(false); setShowForm(false); setSubmitting(false)
+    const dispo = await getStockDisponible(selectedItemId)
+    setStockDispo(dispo)
+    await load()
+  }
 
   const ventesNormales = ventes.filter(v => v.type === 'normale')
+  const ventesNulles = ventes.filter(v => v.type === 'nulle')
+  const totalVendu = ventesNormales.reduce((s, v) => s + v.quantite, 0)
+  const totalCashSale = ventesNormales.reduce((s, v) => s + v.cashSale, 0)
+  const totalBenefSale = ventesNormales.reduce((s, v) => s + v.benefSale, 0)
+  const totalPertes = ventesNulles.reduce((s, v) => s + v.coutAchat, 0)
 
-  const statsParMembre = useMemo(() => {
-    if (!params) return {} as Record<string, { kg: number; cashSale: number; pct: number; salaire: number }>
-    return Object.fromEntries(membres.map(m => {
-      const mv = ventesNormales.filter(v => v.membreId === m.uid)
-      const kg = mv.reduce((s, v) => s + v.quantite, 0)
-      const cashSale = mv.reduce((s, v) => s + v.cashSale, 0)
-      const pct = Math.min(100, (kg / params.quotaIndividuel) * 100)
-      const salaire = calculerSalaire(kg, params)
-      return [m.uid, { kg, cashSale, pct, salaire }]
-    }))
-  }, [membres, ventes, params])
-
-
-
-  const togglePerm = (perms: Permission[], perm: Permission): Permission[] =>
-    perms.includes(perm) ? perms.filter(p => p !== perm) : [...perms, perm]
-
-  const handleCreate = async (ev: React.FormEvent) => {
-    ev.preventDefault(); setError('')
-    try {
-      await createMember(newPseudo, newRole, newPwd || 'membre', profile?.uid || 'lead', newCustomRoleId || undefined)
-      setNewPseudo(''); setNewPwd(''); setNewCustomRoleId(''); setShowCreate(false); load()
-    } catch (e: unknown) { setError(e instanceof Error ? e.message : 'Erreur') }
-  }
-
-  const handleCreateRole = async (ev: React.FormEvent) => {
-    ev.preventDefault()
-    if (!newRoleNom.trim()) return
-    await createCustomRole(newRoleNom.trim(), newRolePerms, newRoleCouleur)
-    setNewRoleNom(''); setNewRolePerms(['faire_ventes', 'faire_demandes', 'voir_membres', 'voir_rendements']); setShowCreateRole(false); load()
-  }
+  const semaineIdx = semaines.indexOf(semaine)
+  const qty = Number(quantite)
+  const prix = stockDispo?.prixAchatUnitaire || 0
+  const coutEstime = qty > 0 && prix > 0 ? qty * prix : null
+  const benefEstime = coutEstime !== null && Number(cashSale) > 0 ? Number(cashSale) - coutEstime : null
+  const selectedItem = items.find(i => i.id === selectedItemId)
 
   useRealtime(load)
-
-  if (loading) return (
-    <AppLayout>
-      <div className="flex items-center justify-center h-64"><div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" /></div>
-    </AppLayout>
-  )
 
   return (
     <AppLayout>
       <div className="max-w-4xl mx-auto space-y-6">
-        <div className="flex items-center justify-between flex-wrap gap-3">
+        <div className="flex items-start justify-between flex-wrap gap-4">
           <div>
-            <h1 className="text-2xl font-black text-white">Membres</h1>
+            <h1 className="text-2xl font-black text-white">Ventes</h1>
             <p className="text-sm mt-1" style={{ color: 'var(--blocc-muted)' }}>Semaine {semaine}</p>
           </div>
-          <div className="flex gap-2">
-            {isLead && hasPermission('gerer_roles') && (
-              <button className="btn-ghost flex items-center gap-2" onClick={() => setShowRoles(!showRoles)}>
-                <Shield size={15} /> Rôles
-              </button>
-            )}
-            {isLead && hasPermission('gerer_membres') && (
-              <button className="btn-primary flex items-center gap-2" onClick={() => setShowCreate(!showCreate)}>
-                <Plus size={15} /> Nouveau membre
-              </button>
-            )}
+          <div className="flex items-center gap-2 flex-wrap">
+            <button className="btn-ghost p-2" onClick={() => semaineIdx < semaines.length - 1 && setSemaine(semaines[semaineIdx + 1])} disabled={semaineIdx >= semaines.length - 1}><ChevronLeft size={16} /></button>
+            <div className="card px-3 py-2 text-sm font-bold text-white min-w-[110px] text-center">{semaine === getSemaine() ? '📅 En cours' : semaine}</div>
+            <button className="btn-ghost p-2" onClick={() => semaineIdx > 0 && setSemaine(semaines[semaineIdx - 1])} disabled={semaineIdx <= 0}><ChevronRight size={16} /></button>
+            <button className="btn-ghost flex items-center gap-2" onClick={() => setShowRendements(!showRendements)}>
+              <BarChart2 size={15} /> Rendements
+            </button>
+            <button className="btn-primary flex items-center gap-2" onClick={() => setShowForm(!showForm)}>
+              <Plus size={16} /> Déclarer
+            </button>
           </div>
         </div>
 
-        {error && <div className="text-sm text-red-400 px-4 py-3 rounded-lg" style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.2)' }}>{error}</div>}
-
-        {/* Gestion rôles */}
-        {showRoles && isLead && (
-          <div className="card p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="text-xs font-bold uppercase tracking-widest" style={{ color: 'var(--blocc-muted)' }}>Rôles personnalisés</div>
-              <button className="btn-primary text-xs py-1.5 px-3 flex items-center gap-1" onClick={() => setShowCreateRole(!showCreateRole)}><Plus size={13} /> Créer</button>
+        {/* Stats */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          {[
+            { label: 'Kg vendus', value: formatKg(totalVendu), color: '#3b82f6' },
+            { label: 'Ventes', value: formatMoney(totalCashSale), color: '#60a5fa' },
+            { label: 'Profit', value: formatMoney(totalBenefSale), color: '#4ade80' },
+            { label: 'Pertes', value: formatMoney(totalPertes), color: '#f87171' },
+          ].map(s => (
+            <div key={s.label} className="card p-4">
+              <div className="text-xs font-semibold uppercase tracking-wide mb-2" style={{ color: 'var(--blocc-muted)' }}>{s.label}</div>
+              <div className="text-lg font-black" style={{ color: s.color }}>{s.value}</div>
             </div>
-            {showCreateRole && (
-              <form onSubmit={handleCreateRole} className="p-4 rounded-lg space-y-3" style={{ background: 'rgba(30,107,255,0.08)', border: '1px solid rgba(30,107,255,0.2)' }}>
-                <div className="grid grid-cols-1 md:grid-cols-[1fr_120px] gap-3">
-                  <input className="input" placeholder="Nom du rôle (ex: Gérant Drogue)" value={newRoleNom} onChange={e => setNewRoleNom(e.target.value)} autoFocus required />
-                  <div className="flex items-center gap-2">
-                    <input type="color" value={newRoleCouleur} onChange={e => setNewRoleCouleur(e.target.value)} className="w-10 h-10 rounded cursor-pointer" />
-                    <span className="text-xs" style={{ color: 'var(--blocc-muted)' }}>Couleur</span>
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  {ALL_PERMISSIONS.map(p => (
-                    <label key={p.id} className="flex items-start gap-2 cursor-pointer rounded-lg px-3 py-2"
-                      style={{ background: newRolePerms.includes(p.id) ? 'rgba(30,107,255,0.12)' : 'rgba(255,255,255,0.03)', border: `1px solid ${newRolePerms.includes(p.id) ? 'rgba(30,107,255,0.3)' : 'var(--blocc-border)'}` }}>
-                      <input type="checkbox" checked={newRolePerms.includes(p.id)} onChange={() => setNewRolePerms(prev => togglePerm(prev, p.id))} className="mt-0.5" />
-                      <div>
-                        <div className="text-xs font-semibold text-white">{p.label}</div>
-                        <div className="text-xs" style={{ color: 'var(--blocc-muted)' }}>{p.desc}</div>
-                      </div>
-                    </label>
-                  ))}
-                </div>
-                <div className="flex gap-2">
-                  <button type="submit" className="btn-primary text-xs py-1.5 px-3">Créer</button>
-                  <button type="button" className="btn-ghost text-xs py-1.5 px-3" onClick={() => setShowCreateRole(false)}>Annuler</button>
-                </div>
-              </form>
-            )}
+          ))}
+        </div>
+
+        {/* Rendements */}
+        {showRendements && (
+          <div className="card p-6">
+            <div className="text-xs font-semibold uppercase tracking-widest mb-4" style={{ color: 'var(--blocc-muted)' }}>Rendement par produit</div>
             <div className="space-y-3">
-              {customRoles.map(role => (
-                <div key={role.id} className="rounded-xl p-4" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--blocc-border)' }}>
-                  {editRoleId === role.id ? (
-                    <div className="space-y-3">
-                      <div className="grid grid-cols-1 md:grid-cols-[1fr_120px] gap-3">
-                        <input className="input" value={editRoleNom} onChange={e => setEditRoleNom(e.target.value)} />
-                        <input type="color" value={editRoleCouleur} onChange={e => setEditRoleCouleur(e.target.value)} className="w-10 h-10 rounded cursor-pointer" />
-                      </div>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                        {ALL_PERMISSIONS.map(p => (
-                          <label key={p.id} className="flex items-start gap-2 cursor-pointer rounded-lg px-3 py-2"
-                            style={{ background: editRolePerms.includes(p.id) ? 'rgba(30,107,255,0.12)' : 'rgba(255,255,255,0.03)', border: `1px solid ${editRolePerms.includes(p.id) ? 'rgba(30,107,255,0.3)' : 'var(--blocc-border)'}` }}>
-                            <input type="checkbox" checked={editRolePerms.includes(p.id)} onChange={() => setEditRolePerms(prev => togglePerm(prev, p.id))} className="mt-0.5" />
-                            <div><div className="text-xs font-semibold text-white">{p.label}</div><div className="text-xs" style={{ color: 'var(--blocc-muted)' }}>{p.desc}</div></div>
-                          </label>
-                        ))}
-                      </div>
-                      <div className="flex gap-2">
-                        <button className="btn-primary text-xs py-1.5 px-3" onClick={async () => { await updateCustomRole(role.id, { nom: editRoleNom, permissions: editRolePerms, couleur: editRoleCouleur }); setEditRoleId(null); load() }}>Sauver</button>
-                        <button className="btn-ghost text-xs py-1.5 px-3" onClick={() => setEditRoleId(null)}>Annuler</button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex items-center justify-between gap-4 flex-wrap">
-                      <div className="flex items-center gap-3">
-                        <div className="w-3 h-3 rounded-full flex-shrink-0" style={{ background: role.couleur }} />
-                        <div>
-                          <div className="font-semibold text-white text-sm">{role.nom}</div>
-                          <div className="text-xs mt-0.5 flex flex-wrap gap-1">
-                            {role.permissions.map(p => {
-                              const info = ALL_PERMISSIONS.find(x => x.id === p)
-                              return <span key={p} className="px-1.5 py-0.5 rounded text-xs" style={{ background: 'rgba(255,255,255,0.06)', color: 'var(--blocc-muted)' }}>{info?.label || p}</span>
-                            })}
+              {rendements.map(r => (
+                <div key={r.itemId} className="rounded-xl p-4" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--blocc-border)' }}>
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="font-bold text-white text-sm">{r.itemNom}</div>
+                    <div className="flex items-center gap-3">
+                      {r.rendementReel > 0 && (
+                        <div className="text-right">
+                          <div className="text-lg font-black" style={{ color: r.rendementReel >= 50 ? '#4ade80' : r.rendementReel >= 20 ? '#fbbf24' : '#f87171' }}>
+                            {Math.round(r.rendementReel)}%
                           </div>
+                          <div className="text-xs" style={{ color: 'var(--blocc-muted)' }}>rendement réel</div>
                         </div>
-                      </div>
-                      <div className="flex gap-2">
-                        <button className="p-2 rounded-lg" style={{ color: 'var(--blocc-muted)', background: 'rgba(255,255,255,0.05)' }}
-                          onClick={() => { setEditRoleId(role.id); setEditRoleNom(role.nom); setEditRoleCouleur(role.couleur); setEditRolePerms(role.permissions) }}><Pencil size={13} /></button>
-                        <button className="p-2 rounded-lg" style={{ color: '#f87171', background: 'rgba(239,68,68,0.1)' }}
-                          onClick={async () => { if (!confirm('Supprimer ce rôle ?')) return; await deleteCustomRole(role.id); load() }}><Trash2 size={13} /></button>
+                      )}
+                      {r.rendementConfig > 0 && r.rendementReel === 0 && (
+                        <div className="text-right">
+                          <div className="text-lg font-black" style={{ color: '#60a5fa' }}>{Math.round(r.rendementConfig)}%</div>
+                          <div className="text-xs" style={{ color: 'var(--blocc-muted)' }}>rendement estimé</div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                    <div><div className="uppercase" style={{ color: 'var(--blocc-muted)' }}>Prix achat</div><div className="font-bold text-white">{formatMoney(r.prixAchatMoyen)}/kg</div></div>
+                    <div>
+                      <div className="uppercase" style={{ color: 'var(--blocc-muted)' }}>Prix vente estimé</div>
+                      <div className="font-bold" style={{ color: '#60a5fa' }}>{r.prixVenteConfig > 0 ? `${formatMoney(r.prixVenteConfig)}/kg` : '—'}</div>
+                    </div>
+                    <div>
+                      <div className="uppercase" style={{ color: 'var(--blocc-muted)' }}>Prix vente réel moy.</div>
+                      <div className="font-bold" style={{ color: '#4ade80' }}>{r.prixVenteReel > 0 ? `${formatMoney(Math.round(r.prixVenteReel))}/kg` : <span style={{ color: 'var(--blocc-muted)' }}>Aucune vente</span>}</div>
+                    </div>
+                    <div>
+                      <div className="uppercase" style={{ color: 'var(--blocc-muted)' }}>Volume total</div>
+                      <div className="font-bold text-white">{r.totalKgVendus > 0 ? `${formatKg(r.totalKgVendus)} · ${r.nbVentes} ventes` : '—'}</div>
+                    </div>
+                  </div>
+                  {r.totalKgVendus > 0 && (
+                    <div className="mt-3">
+                      <div className="progress-bar">
+                        <div className="progress-fill" style={{ width: `${Math.min(100, r.rendementReel)}%`, background: r.rendementReel >= 50 ? 'linear-gradient(90deg,#22c55e,#4ade80)' : r.rendementReel >= 20 ? 'linear-gradient(90deg,#d97706,#fbbf24)' : 'linear-gradient(90deg,#dc2626,#f87171)' }} />
                       </div>
                     </div>
+                  )}
+                  {r.totalKgVendus === 0 && (
+                    <div className="text-xs mt-2" style={{ color: 'var(--blocc-muted)' }}>Aucune vente enregistrée — rendement estimé basé sur le prix configuré</div>
                   )}
                 </div>
               ))}
@@ -200,122 +217,169 @@ export default function MembresPage() {
           </div>
         )}
 
-        {/* Créer membre */}
-        {showCreate && isLead && (
+        {/* Formulaire */}
+        {showForm && (
           <div className="card p-6">
-            <div className="text-xs font-bold uppercase tracking-widest mb-4" style={{ color: 'var(--blocc-muted)' }}>Nouveau membre</div>
-            <form onSubmit={handleCreate} className="space-y-3">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div><label className="label">Pseudo</label><input className="input" placeholder="Pseudo" value={newPseudo} onChange={e => setNewPseudo(e.target.value)} required /></div>
-                <div><label className="label">Mot de passe</label><input className="input" placeholder="mot de passe" value={newPwd} onChange={e => setNewPwd(e.target.value)} /></div>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <h2 className="text-base font-bold text-white mb-5">Nouvelle vente</h2>
+            <div className="flex gap-2 mb-5">
+              {(['normale', 'nulle'] as const).map(t => (
+                <button key={t} type="button" onClick={() => setFormType(t)}
+                  className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all"
+                  style={{
+                    background: formType === t ? (t === 'normale' ? 'rgba(34,197,94,0.15)' : 'rgba(239,68,68,0.15)') : 'rgba(255,255,255,0.05)',
+                    border: `1px solid ${formType === t ? (t === 'normale' ? 'rgba(34,197,94,0.4)' : 'rgba(239,68,68,0.4)') : 'var(--blocc-border)'}`,
+                    color: formType === t ? (t === 'normale' ? '#4ade80' : '#f87171') : 'var(--blocc-muted)',
+                  }}>
+                  {t === 'normale' ? <TrendingUp size={15} /> : <TrendingDown size={15} />}
+                  {t === 'normale' ? 'Vente normale' : 'Vente nulle (saisie / arres.)'}
+                </button>
+              ))}
+            </div>
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="label">Rôle système</label>
-                  <select className="input" value={newRole} onChange={e => setNewRole(e.target.value)}>
-                    <option value="membre">Membre</option>
-                    <option value="co-lead">Co-Lead</option>
-                    <option value="lead">Lead</option>
+                  <label className="label">Item vendu</label>
+                  <select className="input" value={selectedItemId} onChange={ev => handleItemChange(ev.target.value)} required>
+                    <option value="">-- Choisir --</option>
+                    {items.map(i => <option key={i.id} value={i.id}>{i.nom}</option>)}
                   </select>
                 </div>
-                <div>
-                  <label className="label">Rôle personnalisé (optionnel)</label>
-                  <select className="input" value={newCustomRoleId} onChange={e => setNewCustomRoleId(e.target.value)}>
-                    <option value="">— Aucun —</option>
-                    {customRoles.map(r => <option key={r.id} value={r.id}>{r.nom}</option>)}
-                  </select>
-                </div>
+                {selectedItemId && (() => {
+                  const item = items.find(i => i.id === selectedItemId)
+                  if (item?.requireStock === false) return (
+                    <div className="rounded-lg px-4 py-3" style={{ background: 'rgba(167,139,250,0.08)', border: '1px solid rgba(167,139,250,0.2)' }}>
+                      <div className="text-xs font-semibold" style={{ color: '#a78bfa' }}>⚡ Item sans stock — pas de vérification d'entrepôt</div>
+                    </div>
+                  )
+                  return null
+                })()}
+                {stockDispo !== null && selectedItemId && items.find(i => i.id === selectedItemId)?.requireStock !== false && (
+                  <div className="rounded-lg px-4 py-3" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--blocc-border)' }}>
+                    <div className="text-xs" style={{ color: 'var(--blocc-muted)' }}>Stock dispo</div>
+                    <div className="text-sm font-bold text-white">{formatKg(stockDispo.quantite)}</div>
+                    <div className="text-xs mt-0.5" style={{ color: 'var(--blocc-muted)' }}>
+                      Prix achat : <strong className="text-white">{formatMoney(stockDispo.prixAchatUnitaire)}/kg</strong>
+                      {selectedItem?.prixVenteMoyen ? <> · Prix vente estimé : <strong className="text-white">{formatMoney(selectedItem.prixVenteMoyen)}/kg</strong></> : null}
+                    </div>
+                  </div>
+                )}
               </div>
-              <div className="flex gap-2">
-                <button type="submit" className="btn-primary">Créer</button>
-                <button type="button" className="btn-ghost" onClick={() => setShowCreate(false)}>Annuler</button>
+
+              <div>
+                <label className="label">{selectedItem?.requireStock === false ? 'Valeur ($)' : `Quantité (${selectedItem?.unite || 'kg'})`}</label>
+                <input className="input" type="number" min="1" placeholder="ex: 50" value={quantite}
+                  onChange={ev => handleQuantiteChange(ev.target.value)} required />
+              </div>
+
+              {formType === 'normale' && (
+                <div>
+                  <label className="label flex items-center gap-2">
+                    Ventes encaissé ($)
+                    {selectedItem?.prixVenteMoyen && qty > 0 && !cashManual && (
+                      <span className="text-xs font-normal px-2 py-0.5 rounded" style={{ background: 'rgba(96,165,250,0.15)', color: '#60a5fa' }}>
+                        Pré-rempli · {formatMoney(selectedItem.prixVenteMoyen)}/kg × {qty}kg
+                      </span>
+                    )}
+                  </label>
+                  <input className="input" type="number" min="1" placeholder="ex: 22500" value={cashSale}
+                    onChange={ev => { setCashSale(ev.target.value); setCashManual(true) }} required />
+                </div>
+              )}
+
+              {/* Calcul auto */}
+              {qty > 0 && prix > 0 && (
+                <div className="rounded-lg p-4 space-y-2" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--blocc-border)' }}>
+                  <div className="text-xs font-semibold uppercase tracking-wide mb-2" style={{ color: 'var(--blocc-muted)' }}>Calcul automatique</div>
+                  <div className="flex justify-between text-sm">
+                    <span style={{ color: 'var(--blocc-muted)' }}>Prix achat (depuis stock)</span>
+                    <span className="font-semibold text-white">{formatMoney(prix)}/kg</span>
+                  </div>
+                  <div className="flex justify-between text-sm">
+                    <span style={{ color: 'var(--blocc-muted)' }}>Coût marchandise</span>
+                    <span className="font-semibold text-white">{coutEstime !== null ? formatMoney(coutEstime) : '—'}</span>
+                  </div>
+                  {formType === 'normale' && benefEstime !== null && (
+                    <div className="flex justify-between text-sm border-t pt-2" style={{ borderColor: 'var(--blocc-border)' }}>
+                      <span style={{ color: 'var(--blocc-muted)' }}>Profit estimé</span>
+                      <span className="font-bold" style={{ color: benefEstime >= 0 ? '#4ade80' : '#f87171' }}>{formatMoney(benefEstime)}</span>
+                    </div>
+                  )}
+                  {formType === 'normale' && benefEstime !== null && coutEstime !== null && coutEstime > 0 && (
+                    <div className="flex justify-between text-sm">
+                      <span style={{ color: 'var(--blocc-muted)' }}>Rendement sur cette vente</span>
+                      <span className="font-bold" style={{ color: benefEstime >= 0 ? '#4ade80' : '#f87171' }}>
+                        {Math.round((benefEstime / coutEstime) * 100)}%
+                      </span>
+                    </div>
+                  )}
+                  {formType === 'nulle' && coutEstime !== null && (
+                    <div className="flex justify-between text-sm border-t pt-2" style={{ borderColor: 'var(--blocc-border)' }}>
+                      <span style={{ color: 'var(--blocc-muted)' }}>Perte totale</span>
+                      <span className="font-bold text-red-400">-{formatMoney(coutEstime)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {formType === 'nulle' && (
+                <div className="flex items-start gap-2 rounded-lg px-4 py-3 text-sm"
+                  style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.2)', color: '#f87171' }}>
+                  <AlertTriangle size={16} className="flex-shrink-0 mt-0.5" />
+                  Le stock sera déduit, cash encaissé = 0$. Perte enregistrée dans les stats.
+                </div>
+              )}
+
+              {error && <div className="text-sm text-red-400 px-3 py-2 rounded" style={{ background: 'rgba(239,68,68,0.1)' }}>{error}</div>}
+
+              <div className="flex gap-3 pt-2">
+                <button type="submit" className="btn-primary" disabled={submitting}>{submitting ? 'Enregistrement...' : 'Enregistrer la vente'}</button>
+                <button type="button" className="btn-ghost" onClick={() => setShowForm(false)}>Annuler</button>
               </div>
             </form>
           </div>
         )}
 
-        {/* Liste membres */}
-        <div className="space-y-3">
-          {[...membres].sort((a, b) => {
-            const order = ['lead', 'co-lead']
-            const ai = order.indexOf(a.role); const bi = order.indexOf(b.role)
-            if (ai !== bi) return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi)
-            return a.pseudo.localeCompare(b.pseudo)
-          }).map(m => {
-            const stats = statsParMembre[m.uid]
-            const rd = getRoleDisplay(m.role, m.customRoleId, customRoles)
-            const isMe = m.uid === profile?.uid
-            return (
-              <div key={m.uid} className="card p-5" style={{ border: isMe ? '1px solid rgba(30,107,255,0.3)' : undefined }}>
-                <div className="flex items-center justify-between gap-4 flex-wrap">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full flex items-center justify-center font-black text-sm flex-shrink-0" style={{ background: 'var(--blocc-blue)' }}>{m.pseudo[0].toUpperCase()}</div>
-                    <div>
-                      <div className="font-bold text-white flex items-center gap-2">
-                        {m.pseudo}
-                        {isMe && <span className="text-xs px-1.5 py-0.5 rounded" style={{ background: 'rgba(30,107,255,0.2)', color: '#60a5fa' }}>moi</span>}
-                      </div>
-                      <span className="text-xs font-semibold px-2 py-0.5 rounded-full mt-0.5 inline-block" style={{ background: `${rd.couleur}20`, color: rd.couleur }}>{rd.label}</span>
+        {/* Liste */}
+        <div className="card overflow-hidden">
+          <div className="px-6 py-4 border-b" style={{ borderColor: 'var(--blocc-border)' }}>
+            <h2 className="text-sm font-bold uppercase tracking-widest" style={{ color: 'var(--blocc-muted)' }}>Historique — semaine {semaine}</h2>
+          </div>
+          {loading ? (
+            <div className="flex items-center justify-center h-32"><div className="w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" /></div>
+          ) : ventes.length === 0 ? (
+            <div className="text-center py-12" style={{ color: 'var(--blocc-muted)' }}>
+              <TrendingUp size={32} className="mx-auto mb-3 opacity-30" /><p className="text-sm">Aucune vente cette semaine</p>
+            </div>
+          ) : (
+            <div className="divide-y" style={{ borderColor: 'var(--blocc-border)' }}>
+              {ventes.map(v => (
+                <div key={v.id} className="px-6 py-4 flex items-center gap-4">
+                  <div className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${v.type === 'nulle' ? 'bg-red-500/20' : 'bg-green-500/20'}`}>
+                    {v.type === 'nulle' ? <TrendingDown size={14} className="text-red-400" /> : <TrendingUp size={14} className="text-green-400" />}
+                  </div>
+                  <div className="flex-1">
+                    {isAdmin && <div className="text-xs font-semibold mb-0.5" style={{ color: 'var(--blocc-muted)' }}>{v.membrePseudo}</div>}
+                    <div className="text-sm font-semibold text-white">
+                      {v.type === 'nulle'
+                        ? <span className="text-red-400">{formatKg(v.quantite)} {v.itemNom} perdus</span>
+                        : <>{formatKg(v.quantite)} {v.itemNom} — {formatMoney(v.cashSale)} cash sale</>}
+                    </div>
+                    <div className="text-xs mt-0.5 flex flex-wrap gap-3" style={{ color: 'var(--blocc-muted)' }}>
+                      <span>{new Date(v.createdAt).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+                      <span>Coût : {formatMoney(v.coutAchat)}</span>
+                      {v.type === 'normale' && (
+                        <>
+                          <span style={{ color: v.benefSale >= 0 ? '#4ade80' : '#f87171' }}>Bénéf : {formatMoney(v.benefSale)}</span>
+                          {v.coutAchat > 0 && <span style={{ color: '#818cf8' }}>Rendement : {Math.round((v.benefSale / v.coutAchat) * 100)}%</span>}
+                        </>
+                      )}
                     </div>
                   </div>
-
-                  {stats && params && (
-                    <div className="flex-1 min-w-0 max-w-xs">
-                      <div className="flex justify-between text-xs mb-1">
-                        <span style={{ color: 'var(--blocc-muted)' }}>{formatKg(stats.kg)} / {formatKg(params.quotaIndividuel)}</span>
-                        <span style={{ color: stats.pct >= 100 ? '#4ade80' : 'var(--blocc-muted)' }}>{Math.round(stats.pct)}%</span>
-                      </div>
-                      <div className="progress-bar"><div className="progress-fill" style={{ width: `${stats.pct}%`, background: stats.pct >= 100 ? 'linear-gradient(90deg,#22c55e,#4ade80)' : undefined }} /></div>
-                      <div className="flex gap-3 mt-1 text-xs" style={{ color: 'var(--blocc-muted)' }}>
-                        <span>Cash: <strong style={{ color: '#60a5fa' }}>{formatMoney(stats.cashSale)}</strong></span>
-                        <span>Salaire: <strong className="text-white">{formatMoney(stats.salaire)}</strong></span>
-                      </div>
-                    </div>
-                  )}
-
-                  {isLead && hasPermission('gerer_membres') && (
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {editMemberId === m.uid ? (
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <select className="input text-xs py-1 h-8" value={editRole} onChange={e => setEditRole(e.target.value)}>
-                            <option value="membre">Membre</option>
-                            <option value="co-lead">Co-Lead</option>
-                            <option value="lead">Lead</option>
-                          </select>
-                          <select className="input text-xs py-1 h-8" value={editCustomRoleId} onChange={e => setEditCustomRoleId(e.target.value)}>
-                            <option value="">— Aucun —</option>
-                            {customRoles.map(r => <option key={r.id} value={r.id}>{r.nom}</option>)}
-                          </select>
-                          <button className="btn-primary text-xs py-1 px-2" onClick={async () => { await updateMemberRole(m.uid, editRole, editCustomRoleId || undefined); setEditMemberId(null); load() }}><Check size={13} /></button>
-                          <button className="btn-ghost text-xs py-1 px-2" onClick={() => setEditMemberId(null)}><X size={13} /></button>
-                        </div>
-                      ) : (
-                        <button className="btn-ghost text-xs py-1 px-2 flex items-center gap-1"
-                          onClick={() => { setEditMemberId(m.uid); setEditRole(m.role); setEditCustomRoleId(m.customRoleId || '') }}>
-                          <Pencil size={12} /> Rôle
-                        </button>
-                      )}
-                      {editPwdId === m.uid ? (
-                        <div className="flex items-center gap-2">
-                          <input className="input text-xs py-1 h-8 w-28" placeholder="Nouveau mdp" value={newPwdValue} onChange={e => setNewPwdValue(e.target.value)} />
-                          <button className="btn-primary text-xs py-1 px-2" onClick={async () => { if (!newPwdValue.trim()) return; await updateMemberPassword(m.uid, newPwdValue.trim()); setEditPwdId(null); setNewPwdValue('') }}><Check size={13} /></button>
-                          <button className="btn-ghost text-xs py-1 px-2" onClick={() => setEditPwdId(null)}><X size={13} /></button>
-                        </div>
-                      ) : (
-                        <button className="btn-ghost text-xs py-1 px-2 flex items-center gap-1" onClick={() => { setEditPwdId(m.uid); setNewPwdValue('') }}>
-                          <Pencil size={12} /> Mdp
-                        </button>
-                      )}
-                      <button className="p-2 rounded-lg" style={{ color: '#f87171', background: 'rgba(239,68,68,0.1)' }}
-                        onClick={async () => { if (!confirm(`Supprimer ${m.pseudo} ?`)) return; await deleteMember(m.uid); load() }}>
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  )}
                 </div>
-              </div>
-            )
-          })}
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </AppLayout>
