@@ -4,6 +4,7 @@ import React, { useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { LayoutDashboard, ShoppingBag, Package, ClipboardList, Users, Settings, LogOut, X, Menu, Lock } from 'lucide-react'
+import Image from 'next/image'
 import { useAuth } from '@/lib/auth-context'
 import { getRoleDisplay } from '@/lib/utils'
 import { useRouter } from 'next/navigation'
@@ -21,6 +22,7 @@ export default function Sidebar() {
     { href: '/demandes', label: 'Demandes', icon: ClipboardList, show: hasPermission('faire_demandes') || hasPermission('gerer_demandes') },
     { href: '/membres', label: 'Membres', icon: Users, show: hasPermission('voir_membres') },
     { href: '/coffre', label: 'Coffre', icon: Lock, show: hasPermission('voir_coffre') },
+    { href: '/labo', label: 'Labo 🌿', icon: Package, show: hasPermission('gerer_labo') || hasPermission('voir_labo') },
     { href: '/parametres', label: 'Paramètres', icon: Settings, show: true },
   ].filter(i => i.show)
 
@@ -32,8 +34,8 @@ export default function Sidebar() {
     <div className="flex flex-col h-full">
       <div className="px-6 py-6 border-b" style={{ borderColor: 'var(--blocc-border)' }}>
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: 'linear-gradient(135deg, #1e6bff, #00bfff)' }}>
-            <span className="text-sm font-black text-white">B</span>
+          <div className="w-10 h-10 rounded-xl overflow-hidden flex-shrink-0">
+            <Image src="/logo.png" alt="Rollin Blues" width={40} height={40} className="object-cover w-full h-full" />
           </div>
           <div>
             <div className="font-black text-sm text-white leading-none">ROLLIN BLUES</div>
