@@ -25,6 +25,8 @@ export const ALL_PERMISSIONS: { id: Permission; label: string; desc: string }[] 
   { id: 'voir_coffre', label: 'Voir le coffre', desc: 'Accès à la page coffre et transferts' },
   { id: 'modifier_treso', label: 'Modifier la tréso', desc: 'Ajuster manuellement le solde de la tréso' },
   { id: 'supprimer_ventes', label: 'Supprimer des ventes', desc: 'Annuler une vente et revenir en arrière' },
+  { id: 'gerer_labo', label: 'Gérer le labo', desc: 'Configurer, restocke et gérer la plantation' },
+  { id: 'voir_labo', label: 'Voir le labo', desc: 'Déclarer des labos et voir la page plantation' },
 ]
 
 const ALL_PERMS: Permission[] = ALL_PERMISSIONS.map(p => p.id) as Permission[]
@@ -777,4 +779,148 @@ export async function supprimerVente(venteId: string): Promise<void> {
 
   // Supprimer la vente
   await supabase.from('ventes').delete().eq('id', venteId)
+}
+
+// ─── LABO ────────────────────────────────────────────────────────────────────
+
+export async function getLaboItems(): Promise<import('@/types').LaboItem[]> {
+  const { data } = await supabase.from('labo_items').select('*').order('categorie').order('nom')
+  return (data || []).map((r: Record<string, unknown>) => ({
+    id: String(r.id), nom: String(r.nom), unite: String(r.unite),
+    poids: Number(r.poids), prixAchat: Number(r.prix_achat),
+    categorie: r.categorie as 'consommable' | 'branche',
+    createdAt: String(r.created_at),
+  }))
+}
+
+export async function createLaboItem(nom: string, unite: string, poids: number, prixAchat: number, categorie: 'consommable' | 'branche'): Promise<void> {
+  await supabase.from('labo_items').insert({ id: genId('labo'), nom, unite, poids, prix_achat: prixAchat, categorie })
+}
+
+export async function updateLaboItem(id: string, data: Partial<{ nom: string; unite: string; poids: number; prixAchat: number }>): Promise<void> {
+  const u: Record<string, unknown> = {}
+  if (data.nom) u.nom = data.nom
+  if (data.unite) u.unite = data.unite
+  if (data.poids !== undefined) u.poids = data.poids
+  if (data.prixAchat !== undefined) u.prix_achat = data.prixAchat
+  await supabase.from('labo_items').update(u).eq('id', id)
+}
+
+export async function deleteLaboItem(id: string): Promise<void> {
+  await supabase.from('labo_items').delete().eq('id', id)
+}
+
+export async function getLaboStocks(): Promise<import('@/types').LaboStock[]> {
+  const { data } = await supabase.from('labo_stocks').select('*')
+  return (data || []).map((r: Record<string, unknown>) => ({
+    itemId: String(r.item_id), itemNom: String(r.item_nom),
+    quantite: Number(r.quantite), prixAchatUnitaire: Number(r.prix_achat_unitaire),
+  }))
+}
+
+export async function rechargerLaboStock(itemId: string, itemNom: string, quantite: number, prixAchat: number): Promise<void> {
+  const { data: existing } = await supabase.from('labo_stocks').select('*').eq('item_id', itemId).single()
+  if (existing) {
+    const e = existing as Record<string, unknown>
+    const totalQty = Number(e.quantite) + quantite
+    const newPrix = (Number(e.quantite) * Number(e.prix_achat_unitaire) + quantite * prixAchat) / totalQty
+    await supabase.from('labo_stocks').update({ quantite: totalQty, prix_achat_unitaire: newPrix }).eq('item_id', itemId)
+  } else {
+    await supabase.from('labo_stocks').insert({ id: genId('labostock'), item_id: itemId, item_nom: itemNom, quantite, prix_achat_unitaire: prixAchat })
+  }
+  // Déduire de la tréso
+  await addTresoMouvement('sortie', quantite * prixAchat, `Achat labo ${itemNom}`, genId('labo'))
+}
+
+export async function getLaboConfig(): Promise<import('@/types').LaboConfig> {
+  const { data } = await supabase.from('labo_config').select('*').eq('id', 1).single()
+  if (!data) return { prixVenteBranche: 500, recette: [], capaciteMax: 1000 }
+  const d = data as Record<string, unknown>
+  return {
+    prixVenteBranche: Number(d.prix_vente_branche),
+    capaciteMax: Number(d.capacite_max),
+    recette: (d.recette as import('@/types').LaboConfig['recette']) || [],
+  }
+}
+
+export async function updateLaboConfig(config: Partial<import('@/types').LaboConfig>): Promise<void> {
+  const u: Record<string, unknown> = { updated_at: now() }
+  if (config.prixVenteBranche !== undefined) u.prix_vente_branche = config.prixVenteBranche
+  if (config.capaciteMax !== undefined) u.capacite_max = config.capaciteMax
+  if (config.recette !== undefined) u.recette = config.recette
+  await supabase.from('labo_config').update(u).eq('id', 1)
+}
+
+export async function declarerLabo(membreId: string, membrePseudo: string, nbBranches: number): Promise<void> {
+  const config = await getLaboConfig()
+  const semaine = getSemaine()
+  const valeurMarchande = nbBranches * config.prixVenteBranche
+  const consommablesUtilises: { itemId: string; itemNom: string; quantite: number }[] = []
+
+  // Déduire les consommables selon la recette
+  for (const r of config.recette) {
+    const qte = r.quantiteParLabo * nbBranches
+    consommablesUtilises.push({ itemId: r.itemId, itemNom: r.itemNom, quantite: qte })
+    const { data: stock } = await supabase.from('labo_stocks').select('quantite').eq('item_id', r.itemId).single()
+    if (stock) {
+      const newQty = Math.max(0, Number((stock as Record<string, unknown>).quantite) - qte)
+      await supabase.from('labo_stocks').update({ quantite: newQty }).eq('item_id', r.itemId)
+    }
+  }
+
+  // Ajouter les branches au stock
+  const brancheItem = await supabase.from('labo_items').select('*').eq('categorie', 'branche').limit(1)
+  if (brancheItem.data && brancheItem.data.length > 0) {
+    const b = brancheItem.data[0] as Record<string, unknown>
+    await rechargerLaboStockSansDebit(String(b.id), String(b.nom), nbBranches, 0)
+  }
+
+  await supabase.from('labo_sessions').insert({
+    id: genId('session'), membre_id: membreId, membre_pseudo: membrePseudo,
+    nb_branches: nbBranches, valeur_marchande: valeurMarchande,
+    consommables_utilises: consommablesUtilises, semaine, created_at: now(),
+  })
+}
+
+async function rechargerLaboStockSansDebit(itemId: string, itemNom: string, quantite: number, prixAchat: number): Promise<void> {
+  const { data: existing } = await supabase.from('labo_stocks').select('*').eq('item_id', itemId).single()
+  if (existing) {
+    await supabase.from('labo_stocks').update({ quantite: Number((existing as Record<string, unknown>).quantite) + quantite }).eq('item_id', itemId)
+  } else {
+    await supabase.from('labo_stocks').insert({ id: genId('labostock'), item_id: itemId, item_nom: itemNom, quantite, prix_achat_unitaire: prixAchat })
+  }
+}
+
+export async function getLaboSessions(semaine?: string): Promise<import('@/types').LaboSession[]> {
+  let q = supabase.from('labo_sessions').select('*').order('created_at', { ascending: false })
+  if (semaine) q = q.eq('semaine', semaine)
+  const { data } = await q
+  return (data || []).map((r: Record<string, unknown>) => ({
+    id: String(r.id), membreId: String(r.membre_id), membrePseudo: String(r.membre_pseudo),
+    nbBranches: Number(r.nb_branches), valeurMarchande: Number(r.valeur_marchande),
+    consommablesUtilises: (r.consommables_utilises as import('@/types').LaboSession['consommablesUtilises']) || [],
+    semaine: String(r.semaine), createdAt: String(r.created_at),
+  }))
+}
+
+export async function getLaboDemandes(): Promise<import('@/types').LaboDemandeRestock[]> {
+  const { data } = await supabase.from('labo_demandes').select('*').order('created_at', { ascending: false })
+  return (data || []).map((r: Record<string, unknown>) => ({
+    id: String(r.id), membreId: String(r.membre_id), membrePseudo: String(r.membre_pseudo),
+    itemId: String(r.item_id), itemNom: String(r.item_nom),
+    quantite: Number(r.quantite), statut: r.statut as 'en_attente' | 'validee' | 'refusee',
+    createdAt: String(r.created_at),
+  }))
+}
+
+export async function addLaboDemande(membreId: string, membrePseudo: string, itemId: string, itemNom: string, quantite: number): Promise<void> {
+  await supabase.from('labo_demandes').insert({ id: genId('labodem'), membre_id: membreId, membre_pseudo: membrePseudo, item_id: itemId, item_nom: itemNom, quantite, statut: 'en_attente' })
+}
+
+export async function traiterLaboDemande(id: string, statut: 'validee' | 'refusee'): Promise<void> {
+  await supabase.from('labo_demandes').update({ statut }).eq('id', id)
+}
+
+export async function supprimerLaboDemande(id: string): Promise<void> {
+  await supabase.from('labo_demandes').delete().eq('id', id)
 }
