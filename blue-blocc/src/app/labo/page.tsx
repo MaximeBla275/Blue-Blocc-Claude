@@ -169,14 +169,10 @@ export default function LaboPage() {
         </div>
 
         {/* KPIs */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
           <div className="card p-4">
             <div className="text-xs font-semibold uppercase tracking-wide mb-1" style={{ color: 'var(--blocc-muted)' }}>Branches en stock</div>
             <div className="text-2xl font-black" style={{ color: '#4ade80' }}>{totalBranches.toLocaleString('fr-FR')}</div>
-          </div>
-          <div className="card p-4">
-            <div className="text-xs font-semibold uppercase tracking-wide mb-1" style={{ color: 'var(--blocc-muted)' }}>Valeur marchande</div>
-            <div className="text-2xl font-black" style={{ color: '#fbbf24' }}>{formatMoney(valeurMarchandeTotale)}</div>
           </div>
           <div className="card p-4">
             <div className="text-xs font-semibold uppercase tracking-wide mb-1" style={{ color: 'var(--blocc-muted)' }}>Branches cette semaine</div>
@@ -185,6 +181,29 @@ export default function LaboPage() {
           <div className="card p-4">
             <div className="text-xs font-semibold uppercase tracking-wide mb-1" style={{ color: 'var(--blocc-muted)' }}>Prix / branche</div>
             <div className="text-2xl font-black text-white">{formatMoney(config.prixVenteBranche)}</div>
+          </div>
+        </div>
+
+        {/* Prévisions */}
+        <div className="card p-6" style={{ border: '1px solid rgba(251,191,36,0.2)' }}>
+          <div className="text-xs font-bold uppercase tracking-widest mb-4" style={{ color: 'var(--blocc-muted)' }}>
+            💰 Prévisions sur le stock actuel ({totalBranches.toLocaleString('fr-FR')} branches)
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div>
+              <div className="text-xs uppercase tracking-wide mb-1" style={{ color: 'var(--blocc-muted)' }}>Valeur argent sale brut</div>
+              <div className="text-3xl font-black" style={{ color: '#fbbf24' }}>{formatMoney(valeurMarchandeTotale)}</div>
+              <div className="text-xs mt-1" style={{ color: 'var(--blocc-muted)' }}>
+                {totalBranches.toLocaleString('fr-FR')} × {formatMoney(config.prixVenteBranche)} / branche
+              </div>
+            </div>
+            <div>
+              <div className="text-xs uppercase tracking-wide mb-1" style={{ color: 'var(--blocc-muted)' }}>Après blanchiment (−30%)</div>
+              <div className="text-3xl font-black" style={{ color: '#a78bfa' }}>{formatMoney(Math.round(valeurMarchandeTotale * 0.7))}</div>
+              <div className="text-xs mt-1" style={{ color: 'var(--blocc-muted)' }}>
+                Taux de blanchiment : <strong style={{ color: '#a78bfa' }}>70%</strong>
+              </div>
+            </div>
           </div>
         </div>
 
