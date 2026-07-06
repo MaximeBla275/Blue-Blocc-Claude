@@ -14,6 +14,8 @@ export type Permission =
   | 'voir_coffre'
   | 'modifier_treso'
   | 'supprimer_ventes'
+  | 'gerer_labo'
+  | 'voir_labo'
 
 export interface CustomRole {
   id: string
@@ -154,4 +156,49 @@ export interface RendementItem {
   totalKgVendus: number
   totalCashSale: number
   nbVentes: number
+}
+
+export interface LaboItem {
+  id: string
+  nom: string
+  unite: string
+  poids: number
+  prixAchat: number
+  categorie: 'consommable' | 'branche'
+  createdAt: string
+}
+
+export interface LaboStock {
+  itemId: string
+  itemNom: string
+  quantite: number
+  prixAchatUnitaire: number
+}
+
+export interface LaboConfig {
+  prixVenteBranche: number
+  recette: { itemId: string; itemNom: string; quantiteParLabo: number }[]
+  capaciteMax: number
+}
+
+export interface LaboSession {
+  id: string
+  membreId: string
+  membrePseudo: string
+  nbBranches: number
+  valeurMarchande: number
+  consommablesUtilises: { itemId: string; itemNom: string; quantite: number }[]
+  semaine: string
+  createdAt: string
+}
+
+export interface LaboDemandeRestock {
+  id: string
+  membreId: string
+  membrePseudo: string
+  itemId: string
+  itemNom: string
+  quantite: number
+  statut: 'en_attente' | 'validee' | 'refusee'
+  createdAt: string
 }
