@@ -33,6 +33,11 @@ export default function LaboPage() {
   const [declareError, setDeclareError] = useState('')
 
   const [showNewItem, setShowNewItem] = useState(false)
+  const [editItemId, setEditItemId] = useState<string | null>(null)
+  const [editItemNom, setEditItemNom] = useState('')
+  const [editItemUnite, setEditItemUnite] = useState('')
+  const [editItemPoids, setEditItemPoids] = useState('')
+  const [editItemPrix, setEditItemPrix] = useState('')
   const [newItemNom, setNewItemNom] = useState('')
   const [newItemUnite, setNewItemUnite] = useState('unité')
   const [newItemPoids, setNewItemPoids] = useState('1')
@@ -554,16 +559,40 @@ export default function LaboPage() {
               )}
               <div className="space-y-2">
                 {items.map(item => (
-                  <div key={item.id} className="flex items-center gap-3 p-3 rounded-lg" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--blocc-border)' }}>
-                    <span className="text-sm font-semibold text-white flex-1">{item.nom}</span>
-                    <span className="text-xs" style={{ color: 'var(--blocc-muted)' }}>{item.poids}kg · {formatMoney(item.prixAchat)}/{item.unite}</span>
-                    <span className="text-xs px-1.5 py-0.5 rounded" style={{ background: item.categorie === 'branche' ? 'rgba(251,191,36,0.15)' : 'rgba(34,197,94,0.15)', color: item.categorie === 'branche' ? '#fbbf24' : '#4ade80' }}>
-                      {item.categorie === 'branche' ? 'Branche' : 'Consommable'}
-                    </span>
-                    <button className="p-1.5 rounded" style={{ color: '#f87171', background: 'rgba(239,68,68,0.1)' }}
-                      onClick={async () => { if (!confirm('Supprimer cet item ?')) return; await deleteLaboItem(item.id); load() }}>
-                      <Trash2 size={13} />
-                    </button>
+                  <div key={item.id} className="rounded-lg" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--blocc-border)' }}>
+                    {editItemId === item.id ? (
+                      <div className="p-3 space-y-2">
+                        <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                          <input className="input text-sm h-8" placeholder="Nom" value={editItemNom} onChange={e => setEditItemNom(e.target.value)} />
+                          <input className="input text-sm h-8" placeholder="Unité" value={editItemUnite} onChange={e => setEditItemUnite(e.target.value)} />
+                          <input className="input text-sm h-8" type="number" placeholder="Poids (kg)" value={editItemPoids} onChange={e => setEditItemPoids(e.target.value)} />
+                          <input className="input text-sm h-8" type="number" placeholder="Prix achat $" value={editItemPrix} onChange={e => setEditItemPrix(e.target.value)} />
+                        </div>
+                        <div className="flex gap-2">
+                          <button className="btn-primary text-xs py-1 px-2" onClick={async () => {
+                            await updateLaboItem(item.id, { nom: editItemNom, unite: editItemUnite, poids: Number(editItemPoids), prixAchat: Number(editItemPrix) })
+                            setEditItemId(null); load()
+                          }}><Check size={12} /></button>
+                          <button className="btn-ghost text-xs py-1 px-2" onClick={() => setEditItemId(null)}><X size={12} /></button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-3 p-3">
+                        <span className="text-sm font-semibold text-white flex-1">{item.nom}</span>
+                        <span className="text-xs" style={{ color: 'var(--blocc-muted)' }}>{item.poids}kg/unité · {formatMoney(item.prixAchat)}/{item.unite}</span>
+                        <span className="text-xs px-1.5 py-0.5 rounded" style={{ background: item.categorie === 'branche' ? 'rgba(251,191,36,0.15)' : 'rgba(34,197,94,0.15)', color: item.categorie === 'branche' ? '#fbbf24' : '#4ade80' }}>
+                          {item.categorie === 'branche' ? 'Branche' : 'Consommable'}
+                        </span>
+                        <button className="p-1.5 rounded" style={{ color: 'var(--blocc-muted)', background: 'rgba(255,255,255,0.05)' }}
+                          onClick={() => { setEditItemId(item.id); setEditItemNom(item.nom); setEditItemUnite(item.unite); setEditItemPoids(String(item.poids)); setEditItemPrix(String(item.prixAchat)) }}>
+                          <Pencil size={13} />
+                        </button>
+                        <button className="p-1.5 rounded" style={{ color: '#f87171', background: 'rgba(239,68,68,0.1)' }}
+                          onClick={async () => { if (!confirm('Supprimer cet item ?')) return; await deleteLaboItem(item.id); load() }}>
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
