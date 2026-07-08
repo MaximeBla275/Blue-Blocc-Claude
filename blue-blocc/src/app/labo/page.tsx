@@ -383,10 +383,28 @@ export default function LaboPage() {
                             )}
                           </div>
                           {canGerer && (
-                            <button className="p-2 rounded-lg" style={{ color: '#60a5fa', background: 'rgba(96,165,250,0.1)' }}
-                              onClick={() => { setRechargeId(rechargeId === item.id ? null : item.id); setRechargePrix(String(item.prixAchat)) }}>
-                              <Plus size={14} />
-                            </button>
+                            <div className="flex gap-1">
+                              {item.categorie === 'branche' ? (
+                                <>
+                                  <button className="p-2 rounded-lg" title="Vendre"
+                                    style={{ color: '#4ade80', background: 'rgba(34,197,94,0.1)' }}
+                                    onClick={() => { setShowVente(v => !v); setShowRetrait(false); setVentePrix(String(Math.round((getStock(item.id)?.quantite || 0) * config.prixVenteBranche))) }}>
+                                    <DollarSign size={14} />
+                                  </button>
+                                  <button className="p-2 rounded-lg" title="Retirer (correction)"
+                                    style={{ color: '#f87171', background: 'rgba(239,68,68,0.1)' }}
+                                    onClick={() => { setShowRetrait(v => !v); setShowVente(false) }}>
+                                    <Minus size={14} />
+                                  </button>
+                                </>
+                              ) : (
+                                <button className="p-2 rounded-lg"
+                                  style={{ color: '#60a5fa', background: 'rgba(96,165,250,0.1)' }}
+                                  onClick={() => { setRechargeId(rechargeId === item.id ? null : item.id); setRechargePrix(String(item.prixAchat)) }}>
+                                  <Plus size={14} />
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
                       </div>
@@ -439,6 +457,67 @@ export default function LaboPage() {
                             <button className="btn-danger text-xs" onClick={async () => {
                               if (!retraitQty) return
                               if (!confirm(`Retirer ${retraitQty} branches du stock ? Cette action n'affecte pas la tréso.`)) return
+                              await retirerLaboBranches(Number(retraitQty), retraitMotif)
+                              setShowRetrait(false); setRetraitQty(''); setRetraitMotif(''); load()
+                            }}>Retirer</button>
+                            <button className="btn-ghost text-xs" onClick={() => setShowRetrait(false)}>Annuler</button>
+                          </div>
+                        </div>
+                      )}
+                      {canGerer && showVente && item.categorie === 'branche' && (
+                        <div className="mt-3 pt-3 border-t space-y-3" style={{ borderColor: 'var(--blocc-border)' }}>
+                          <div className="text-xs font-bold uppercase tracking-wide" style={{ color: '#4ade80' }}>💰 Vendre des branches</div>
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                            <div>
+                              <label className="label">Quantité</label>
+                              <input className="input h-8 text-sm" type="number" min="1"
+                                placeholder={`max ${getStock(item.id)?.quantite || 0}`}
+                                value={venteQty}
+                                onChange={e => { setVenteQty(e.target.value); setVentePrix(String(Math.round(Number(e.target.value) * config.prixVenteBranche))) }} />
+                            </div>
+                            <div>
+                              <label className="label">Prix encaissé ($)</label>
+                              <input className="input h-8 text-sm" type="number" min="1" value={ventePrix} onChange={e => setVentePrix(e.target.value)} />
+                            </div>
+                            <div>
+                              <label className="label">Label</label>
+                              <input className="input h-8 text-sm" placeholder="ex: Vente semaine" value={venteLabel} onChange={e => setVenteLabel(e.target.value)} />
+                            </div>
+                          </div>
+                          {venteQty && ventePrix && (
+                            <div className="text-xs" style={{ color: '#a78bfa' }}>
+                              Après blanchiment 70% : <strong>{formatMoney(Math.round(Number(ventePrix) * 0.7))}</strong>
+                            </div>
+                          )}
+                          <div className="flex gap-2">
+                            <button className="btn-success text-xs" onClick={async () => {
+                              if (!venteQty || !ventePrix) return
+                              await vendreLaboBranches(Number(venteQty), Number(ventePrix), venteLabel || `Vente ${venteQty} branches`)
+                              setShowVente(false); setVenteQty(''); setVentePrix(''); setVenteLabel(''); load()
+                            }}>Enregistrer</button>
+                            <button className="btn-ghost text-xs" onClick={() => setShowVente(false)}>Annuler</button>
+                          </div>
+                        </div>
+                      )}
+                      {canGerer && showRetrait && item.categorie === 'branche' && (
+                        <div className="mt-3 pt-3 border-t space-y-3" style={{ borderColor: 'var(--blocc-border)' }}>
+                          <div className="text-xs font-bold uppercase tracking-wide" style={{ color: '#f87171' }}>🗑 Retirer du stock (correction)</div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div>
+                              <label className="label">Quantité à retirer</label>
+                              <input className="input h-8 text-sm" type="number" min="1"
+                                max={getStock(item.id)?.quantite || 0}
+                                value={retraitQty} onChange={e => setRetraitQty(e.target.value)} />
+                            </div>
+                            <div>
+                              <label className="label">Motif</label>
+                              <input className="input h-8 text-sm" placeholder="ex: Erreur de déclaration" value={retraitMotif} onChange={e => setRetraitMotif(e.target.value)} />
+                            </div>
+                          </div>
+                          <div className="flex gap-2">
+                            <button className="btn-danger text-xs" onClick={async () => {
+                              if (!retraitQty) return
+                              if (!confirm(`Retirer ${retraitQty} branches ? Pas d'impact sur la tréso.`)) return
                               await retirerLaboBranches(Number(retraitQty), retraitMotif)
                               setShowRetrait(false); setRetraitQty(''); setRetraitMotif(''); load()
                             }}>Retirer</button>
