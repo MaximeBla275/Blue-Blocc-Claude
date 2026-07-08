@@ -54,6 +54,7 @@ export default function VentesPage() {
     setCashManual(false)
     if (itemId) {
       const item = items.find(i => i.id === itemId)
+      if (item?.compteQuota === false) { setQuantite('1') }
       if (item?.requireStock !== false) {
         const dispo = await getStockDisponible(itemId)
         setStockDispo(dispo)
@@ -266,11 +267,17 @@ export default function VentesPage() {
                 )}
               </div>
 
-              <div>
-                <label className="label">{selectedItem?.requireStock === false ? 'Valeur ($)' : `Quantité (${selectedItem?.unite || 'kg'})`}</label>
-                <input className="input" type="number" min="1" placeholder="ex: 50" value={quantite}
-                  onChange={ev => handleQuantiteChange(ev.target.value)} required />
-              </div>
+              {selectedItem?.compteQuota !== false ? (
+                <div>
+                  <label className="label">Quantité ({selectedItem?.unite || 'kg'})</label>
+                  <input className="input" type="number" min="1" placeholder="ex: 50" value={quantite}
+                    onChange={ev => handleQuantiteChange(ev.target.value)} required />
+                </div>
+              ) : (
+                <div className="rounded-lg px-4 py-3 text-xs" style={{ background: 'rgba(167,139,250,0.08)', border: '1px solid rgba(167,139,250,0.2)', color: '#a78bfa' }}>
+                  💰 Item hors quota — quantité fixée à 1, seul le montant encaissé compte
+                </div>
+              )}
 
               {formType === 'normale' && (
                 <div>
