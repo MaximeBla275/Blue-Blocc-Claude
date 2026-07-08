@@ -4,10 +4,10 @@ import React, { useEffect, useState } from 'react'
 import AppLayout from '@/components/layout/AppLayout'
 import { useAuth } from '@/lib/auth-context'
 import { useRealtime } from '@/lib/useRealtime'
-import { getDemandes, addDemande, traiterDemande, supprimerDemande, getEntrepots, getItems } from '@/lib/db'
+import { getDemandes, addDemande, traiterDemande, supprimerDemande, annulerRestock, getEntrepots, getItems } from '@/lib/db'
 import { DemandeStock, Entrepot, Item } from '@/types'
 import { formatMoney, formatKg } from '@/lib/utils'
-import { Plus, CheckCircle, XCircle, Package, Trash2 } from 'lucide-react'
+import { Plus, CheckCircle, XCircle, Package, Trash2, RotateCcw } from 'lucide-react'
 
 export default function DemandesPage() {
   const { profile, hasPermission, isLead } = useAuth()
@@ -249,12 +249,25 @@ export default function DemandesPage() {
                             </div>
                           </div>
                         </div>
-                        {isLead && (
-                          <button className="p-2 rounded-lg flex-shrink-0" style={{ color: '#f87171', background: 'rgba(239,68,68,0.1)' }}
-                            onClick={() => handleSupprimer(d.id)} title="Supprimer">
-                            <Trash2 size={14} />
-                          </button>
-                        )}
+                        <div className="flex gap-2 flex-shrink-0">
+                          {(isLead || hasPermission('annuler_restock')) && d.statut === 'validee' && (
+                            <button className="p-2 rounded-lg" style={{ color: '#fbbf24', background: 'rgba(251,191,36,0.1)' }}
+                              title="Annuler ce restock (remet le stock et rembourse la tréso)"
+                              onClick={async () => {
+                                if (!confirm(`Annuler le restock de ${d.quantite} ${d.itemNom} ? Le stock sera retiré et la tréso remboursée.`)) return
+                                await annulerRestock(d.id)
+                                await load()
+                              }}>
+                              <RotateCcw size={14} />
+                            </button>
+                          )}
+                          {isLead && (
+                            <button className="p-2 rounded-lg" style={{ color: '#f87171', background: 'rgba(239,68,68,0.1)' }}
+                              onClick={() => handleSupprimer(d.id)} title="Supprimer">
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )
                   })}
