@@ -27,6 +27,7 @@ export const ALL_PERMISSIONS: { id: Permission; label: string; desc: string }[] 
   { id: 'supprimer_ventes', label: 'Supprimer des ventes', desc: 'Annuler une vente et revenir en arrière' },
   { id: 'gerer_labo', label: 'Gérer le labo', desc: 'Configurer, restocke et gérer la plantation' },
   { id: 'voir_labo', label: 'Voir le labo', desc: 'Déclarer des labos et voir la page plantation' },
+  { id: 'annuler_restock', label: 'Annuler un restock', desc: 'Annuler une demande validée et rembourser la tréso' },
 ]
 
 const ALL_PERMS: Permission[] = ALL_PERMISSIONS.map(p => p.id) as Permission[]
@@ -923,4 +924,91 @@ export async function traiterLaboDemande(id: string, statut: 'validee' | 'refuse
 
 export async function supprimerLaboDemande(id: string): Promise<void> {
   await supabase.from('labo_demandes').delete().eq('id', id)
+}
+
+// ─── ANNULER RESTOCK ─────────────────────────────────────────────────────────
+export async function annulerRestock(demandeId: string): Promise<void> {
+  const { data: demande } = await supabase.from('demandes').select('*').eq('id', demandeId).single()
+  if (!demande) return
+  const d = demande as Record<string, unknown>
+  if (String(d.statut) !== 'validee') {
+    // Juste supprimer si pas encore validée
+    await supabase.from('demandes').delete().eq('id', demandeId)
+    return
+  }
+
+  // Retirer du stock
+  const { data: stock } = await supabase.from('stocks')
+    .select('*').eq('entrepot_id', String(d.entrepot_id)).eq('item_id', String(d.item_id)).single()
+  if (stock) {
+    const s = stock as Record<string, unknown>
+    const newQty = Number(s.quantite) - Number(d.quantite)
+    if (newQty <= 0) {
+      await supabase.from('stocks').delete().eq('entrepot_id', String(d.entrepot_id)).eq('item_id', String(d.item_id))
+    } else {
+      await supabase.from('stocks').update({ quantite: newQty }).eq('entrepot_id', String(d.entrepot_id)).eq('item_id', String(d.item_id))
+    }
+  }
+
+  // Remettre l'argent dans la tréso
+  const montant = Number(d.quantite) * Number(d.prix_achat)
+  if (montant > 0) {
+    const { data: t } = await supabase.from('treso').select('solde').eq('id', 1).single()
+    const newSolde = (t ? Number(t.solde) : 0) + montant
+    await Promise.all([
+      supabase.from('treso').update({ solde: newSolde, updated_at: now() }).eq('id', 1),
+      supabase.from('treso_mouvements').insert({
+        id: genId('mv'), type: 'entree', montant,
+        label: `Annulation restock ${String(d.item_nom)} — ${String(d.membre_pseudo)}`,
+        semaine: getSemaine(), created_at: now()
+      }),
+    ])
+  }
+
+  // Supprimer la demande
+  await supabase.from('demandes').delete().eq('id', demandeId)
+}
+
+// ─── LABO — VENDRE BRANCHES ──────────────────────────────────────────────────
+export async function vendreLaboBranches(quantite: number, prixVente: number, label: string): Promise<void> {
+  // Retirer du stock branches
+  const { data: items } = await supabase.from('labo_items').select('id').eq('categorie', 'branche').limit(1)
+  if (!items || items.length === 0) return
+  const brancheId = String((items[0] as Record<string, unknown>).id)
+  const { data: stock } = await supabase.from('labo_stocks').select('quantite').eq('item_id', brancheId).single()
+  if (!stock) return
+  const newQty = Number((stock as Record<string, unknown>).quantite) - quantite
+  if (newQty < 0) throw new Error('Stock insuffisant')
+  await supabase.from('labo_stocks').update({ quantite: Math.max(0, newQty) }).eq('item_id', brancheId)
+
+  // Ajouter à la tréso
+  const { data: t } = await supabase.from('treso').select('solde').eq('id', 1).single()
+  const newSolde = (t ? Number(t.solde) : 0) + prixVente
+  await Promise.all([
+    supabase.from('treso').update({ solde: newSolde, updated_at: now() }).eq('id', 1),
+    supabase.from('treso_mouvements').insert({
+      id: genId('mv'), type: 'entree', montant: prixVente,
+      label: label || `Vente ${quantite} branches labo`,
+      semaine: getSemaine(), created_at: now()
+    }),
+  ])
+}
+
+// ─── LABO — RETRAIT STOCK BRANCHES ───────────────────────────────────────────
+export async function retirerLaboBranches(quantite: number, motif: string): Promise<void> {
+  const { data: items } = await supabase.from('labo_items').select('id').eq('categorie', 'branche').limit(1)
+  if (!items || items.length === 0) return
+  const brancheId = String((items[0] as Record<string, unknown>).id)
+  const { data: stock } = await supabase.from('labo_stocks').select('quantite').eq('item_id', brancheId).single()
+  if (!stock) return
+  const newQty = Math.max(0, Number((stock as Record<string, unknown>).quantite) - quantite)
+  await supabase.from('labo_stocks').update({ quantite: newQty }).eq('item_id', brancheId)
+  // Log dans sessions pour traçabilité
+  await supabase.from('labo_sessions').insert({
+    id: genId('session'), membre_id: 'system', membre_pseudo: 'Correction',
+    nb_branches: -quantite, valeur_marchande: 0,
+    consommables_utilises: [], semaine: getSemaine(),
+    created_at: now()
+  })
+  void motif
 }
