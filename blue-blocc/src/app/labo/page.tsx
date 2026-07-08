@@ -8,11 +8,12 @@ import { useRealtime } from '@/lib/useRealtime'
 import {
   getLaboItems, getLaboStocks, getLaboConfig, getLaboSessions, getLaboDemandes,
   createLaboItem, updateLaboItem, deleteLaboItem, rechargerLaboStock,
-  updateLaboConfig, declarerLabo, addLaboDemande, traiterLaboDemande, supprimerLaboDemande
+  updateLaboConfig, declarerLabo, addLaboDemande, traiterLaboDemande, supprimerLaboDemande,
+  vendreLaboBranches, retirerLaboBranches
 } from '@/lib/db'
 import { LaboItem, LaboStock, LaboConfig, LaboSession, LaboDemandeRestock } from '@/types'
 import { formatMoney, getSemaine } from '@/lib/utils'
-import { Plus, Trash2, Pencil, Check, X, Package, Leaf, Settings, ClipboardList, ChevronDown, ChevronUp } from 'lucide-react'
+import { Plus, Trash2, Pencil, Check, X, Package, Leaf, Settings, ClipboardList, ChevronDown, ChevronUp, DollarSign, Minus } from 'lucide-react'
 
 type Tab = 'production' | 'stock' | 'config' | 'demandes'
 
@@ -53,6 +54,13 @@ export default function LaboPage() {
   const [capaciteInput, setCapaciteInput] = useState('')
 
   const [demandeItemId, setDemandeItemId] = useState('')
+  const [showVente, setShowVente] = useState(false)
+  const [venteQty, setVenteQty] = useState('')
+  const [ventePrix, setVentePrix] = useState('')
+  const [venteLabel, setVenteLabel] = useState('')
+  const [showRetrait, setShowRetrait] = useState(false)
+  const [retraitQty, setRetraitQty] = useState('')
+  const [retraitMotif, setRetraitMotif] = useState('')
   const [demandeQty, setDemandeQty] = useState('')
   const [showDemande, setShowDemande] = useState(false)
 
@@ -382,6 +390,62 @@ export default function LaboPage() {
                           )}
                         </div>
                       </div>
+                      {canGerer && showVente && item.categorie === 'branche' && (
+                        <div className="mt-3 pt-3 border-t space-y-2" style={{ borderColor: 'var(--blocc-border)' }}>
+                          <div className="text-xs font-bold uppercase tracking-wide" style={{ color: '#4ade80' }}>Vendre des branches</div>
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                            <div>
+                              <label className="label">Quantité</label>
+                              <input className="input h-8 text-sm" type="number" min="1" max={getStock(item.id)?.quantite || 0} placeholder="ex: 100" value={venteQty} onChange={e => { setVenteQty(e.target.value); setVentePrix(String(Math.round(Number(e.target.value) * config.prixVenteBranche))) }} />
+                            </div>
+                            <div>
+                              <label className="label">Prix encaissé ($)</label>
+                              <input className="input h-8 text-sm" type="number" min="1" value={ventePrix} onChange={e => setVentePrix(e.target.value)} />
+                            </div>
+                            <div>
+                              <label className="label">Label (optionnel)</label>
+                              <input className="input h-8 text-sm" placeholder="ex: Vente semaine S26" value={venteLabel} onChange={e => setVenteLabel(e.target.value)} />
+                            </div>
+                          </div>
+                          {venteQty && ventePrix && (
+                            <div className="text-xs" style={{ color: '#4ade80' }}>
+                              Après blanchiment (70%) : <strong>{formatMoney(Math.round(Number(ventePrix) * 0.7))}</strong>
+                            </div>
+                          )}
+                          <div className="flex gap-2">
+                            <button className="btn-success text-xs" onClick={async () => {
+                              if (!venteQty || !ventePrix) return
+                              await vendreLaboBranches(Number(venteQty), Number(ventePrix), venteLabel || `Vente ${venteQty} branches`)
+                              setShowVente(false); setVenteQty(''); setVentePrix(''); setVenteLabel(''); load()
+                            }}>Enregistrer la vente</button>
+                            <button className="btn-ghost text-xs" onClick={() => setShowVente(false)}>Annuler</button>
+                          </div>
+                        </div>
+                      )}
+                      {canGerer && showRetrait && item.categorie === 'branche' && (
+                        <div className="mt-3 pt-3 border-t space-y-2" style={{ borderColor: 'var(--blocc-border)' }}>
+                          <div className="text-xs font-bold uppercase tracking-wide" style={{ color: '#f87171' }}>Retirer du stock (correction)</div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                            <div>
+                              <label className="label">Quantité à retirer</label>
+                              <input className="input h-8 text-sm" type="number" min="1" max={getStock(item.id)?.quantite || 0} value={retraitQty} onChange={e => setRetraitQty(e.target.value)} />
+                            </div>
+                            <div>
+                              <label className="label">Motif</label>
+                              <input className="input h-8 text-sm" placeholder="ex: Erreur de déclaration" value={retraitMotif} onChange={e => setRetraitMotif(e.target.value)} />
+                            </div>
+                          </div>
+                          <div className="flex gap-2">
+                            <button className="btn-danger text-xs" onClick={async () => {
+                              if (!retraitQty) return
+                              if (!confirm(`Retirer ${retraitQty} branches du stock ? Cette action n'affecte pas la tréso.`)) return
+                              await retirerLaboBranches(Number(retraitQty), retraitMotif)
+                              setShowRetrait(false); setRetraitQty(''); setRetraitMotif(''); load()
+                            }}>Retirer</button>
+                            <button className="btn-ghost text-xs" onClick={() => setShowRetrait(false)}>Annuler</button>
+                          </div>
+                        </div>
+                      )}
                       {canGerer && rechargeId === item.id && (
                         <div className="mt-3 pt-3 border-t flex gap-3 items-end" style={{ borderColor: 'var(--blocc-border)' }}>
                           <div>
