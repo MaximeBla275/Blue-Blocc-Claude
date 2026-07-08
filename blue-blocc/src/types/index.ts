@@ -16,6 +16,7 @@ export type Permission =
   | 'supprimer_ventes'
   | 'gerer_labo'
   | 'voir_labo'
+  | 'annuler_restock'
 
 export interface CustomRole {
   id: string
